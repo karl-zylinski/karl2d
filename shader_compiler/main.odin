@@ -100,11 +100,11 @@ main :: proc() {
 	if show_usage {
 		fmt.eprintln(
 			"Usage: shader_compiler vertex.glsl fragment.glsl -out:shader.k2shader [-glsl] " +
-			"[-glsl-es] [-spirv] [-dxbc] [-no-opt] [-dump:folder]\n",
+			"[-glsl-es] [-dxbc] [-no-opt] [-dump:folder]\n",
 		)
 		fmt.eprintln(
 			"Input shaders should be roughly GLSL version 330, minus the features that Karl2D " +
-			"don't support.\nAll targets (glsl, glsl-es, spirv, dxbc) are compiled when none is " +
+			"don't support.\nAll targets (glsl, glsl-es, dxbc) are compiled when none is " +
 			"chosen.",
 		)
 		os.exit(1)

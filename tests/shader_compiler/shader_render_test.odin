@@ -4,7 +4,6 @@ import k2 "../.."
 import sc "../../shader_compiler"
 import "base:runtime"
 import "../../log"
-import "core:dynlib"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -103,79 +102,6 @@ check_errors :: proc() {
 	if accepted > 0 {
 		os.exit(1)
 	}
-}
-
-capture :: proc(capture_path: string, vertex_path: string, fragment_path: string) {
-	library, library_ok := dynlib.load_library("C:/Program Files/RenderDoc/renderdoc.dll")
-
-	if !library_ok {
-		fmt.eprintln("Cannot load renderdoc.dll")
-		os.exit(1)
-	}
-
-	get_api_address, get_api_ok := dynlib.symbol_address(library, "RENDERDOC_GetAPI")
-
-	if !get_api_ok {
-		fmt.eprintln("Cannot find RENDERDOC_GetAPI")
-		os.exit(1)
-	}
-
-	api: ^[32]rawptr
-	get_api := cast(proc "c" (version: i32, out: ^^[32]rawptr) -> i32)get_api_address
-
-	if get_api(10102, &api) != 1 {
-		fmt.eprintln("RENDERDOC_GetAPI failed")
-		os.exit(1)
-	}
-
-	set_capture_path := cast(proc "c" (path: cstring))api[11]
-	start_capture := cast(proc "c" (device: rawptr, window: rawptr))api[19]
-	end_capture := cast(proc "c" (device: rawptr, window: rawptr) -> u32)api[21]
-	set_capture_path(strings.clone_to_cstring(capture_path))
-	k2.init(SIZE, SIZE, "Shader capture", { disable_auto_scale_hint = true, disable_vsync = true })
-	texels: [4 * 4 * 4]u8
-
-	for &t in texels {
-		t = 200
-	}
-
-	tex := k2.load_texture_from_bytes_raw(texels[:], 4, 4, .RGBA_8_Norm)
-	compiled, compiled_ok := k2.compile_shader_from_files(
-		vertex_path,
-		fragment_path,
-		context.temp_allocator,
-	)
-
-	if !compiled_ok {
-		fmt.eprintln("Cannot compile the shader")
-		os.exit(1)
-	}
-
-	shd, shd_ok := k2.load_shader(compiled)
-
-	if !shd_ok {
-		fmt.eprintln("Cannot load the shader")
-		os.exit(1)
-	}
-
-	for frame in 0..<3 {
-		k2.update()
-
-		if frame == 1 {
-			start_capture(nil, nil)
-		}
-
-		k2.clear(k2.BLACK)
-		k2.set_shader(shd)
-		k2.draw_texture_ex(tex, { 0, 0, 4, 4 }, { 0, 0, SIZE, SIZE }, {}, 0)
-		k2.present()
-
-		if frame == 1 {
-			fmt.println("capture result:", end_capture(nil, nil))
-		}
-	}
-
-	k2.shutdown()
 }
 
 run_on_device :: proc() {
@@ -322,11 +248,6 @@ run_on_device :: proc() {
 main :: proc() {
 	when ODIN_PLATFORM_SUBTARGET == .Android {
 		run_on_device()
-		return
-	}
-
-	if len(os.args) == 5 && os.args[1] == "capture" {
-		capture(os.args[2], os.args[3], os.args[4])
 		return
 	}
 

@@ -11,6 +11,8 @@ Target :: enum u8 {
 	DXBC,
 }
 
+SPIRV_ENABLED :: false
+
 Stage :: enum u8 {
 	Shared,
 	Vertex,
@@ -21,7 +23,6 @@ Load_Include_Proc :: proc(filename: string, allocator: runtime.Allocator) -> (da
 
 Compile_Options :: struct {
 	targets: bit_set[Target],
-	no_debug_info: bool,
 	no_optimization: bool,
 }
 
@@ -294,6 +295,10 @@ compile :: proc(
 
 	if c.options.targets == {} {
 		c.options.targets = ~bit_set[Target]{}
+
+		when !SPIRV_ENABLED {
+			c.options.targets -= { .SPIRV }
+		}
 	}
 
 	source_len := len(vertex_source) + len(fragment_source)
@@ -378,9 +383,20 @@ compile :: proc(
 		code[.DXBC].fragment = emit_dxbc(c, .Fragment)
 	}
 
-	if .SPIRV in c.options.targets {
-		code[.SPIRV].vertex = emit_spirv(c, .Vertex)
-		code[.SPIRV].fragment = emit_spirv(c, .Fragment)
+	when SPIRV_ENABLED {
+		if .SPIRV in c.options.targets {
+			code[.SPIRV].vertex = emit_spirv(c, .Vertex)
+			code[.SPIRV].fragment = emit_spirv(c, .Fragment)
+		}
+	} else {
+		if .SPIRV in c.options.targets {
+			compile_error(
+				c,
+				0,
+				0,
+				"The SPIR-V target is disabled. Set SPIRV_ENABLED in the shader compiler to use it",
+			)
+		}
 	}
 
 	if c.failed {

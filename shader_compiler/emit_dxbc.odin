@@ -1541,10 +1541,6 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		{},
 	}
 
-	if c.options.no_debug_info {
-		return dxbc_build_container(chunks[:4], c.allocator)
-	}
-
 	lines := make([dynamic]Spdb_Line, 0, len(g.code) / 4, c.allocator)
 	marker := 0
 	at := 0
