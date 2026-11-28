@@ -127,7 +127,7 @@ Render_Backend_Interface :: struct #all_or_none {
 
 	load_shader: proc(
 		s: ^Render_Backend_State,
-		compiled: sc.Compiled_Shader_View,
+		csi: sc.Compiled_Shader_Info,
 		inputs: []Shader_Input,
 	) -> (
 		handle: Shader_Handle,
@@ -138,8 +138,6 @@ Render_Backend_Interface :: struct #all_or_none {
 	read_backbuffer: proc(s: ^Render_Backend_State, pixels: []u8) -> bool,
 
 	resize_swapchain: proc(s: ^Render_Backend_State, width, height: int),
-	get_swapchain_width: proc(s: ^Render_Backend_State) -> int,
-	get_swapchain_height: proc(s: ^Render_Backend_State) -> int,
 
 	// The z range the backend's clip space uses, so the projection matrix can map the user's
 	// `depth_range_min`/`depth_range_max` onto it. Called before `init`, so this must return a

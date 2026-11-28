@@ -1,33 +1,59 @@
+#+vet explicit-allocators
 #+build !js
 package karl2d_shader_compiler
 
+import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 
-load_include_from_disk :: proc(filename: string) -> (data: []u8, ok: bool) {
-	file_data, err := os.read_entire_file_from_path(filename, context.allocator)
+load_include_from_disk :: proc(
+	filename: string,
+	allocator: runtime.Allocator,
+) -> (data: []u8, ok: bool) {
+	file_data, err := os.read_entire_file_from_path(filename, allocator)
 	return file_data, err == nil
 }
 
-compile_from_file :: proc(
-	filename: string,
+compile_from_files :: proc(
+	vertex_filename: string,
+	fragment_filename: string,
 	options := Compile_Options {},
 	allocator := context.allocator,
 	temp_allocator := context.temp_allocator,
 	error_allocator := context.temp_allocator,
 ) -> (Compiled_Shader, Compile_Error, bool) {
-	source, source_err := os.read_entire_file_from_path(filename, temp_allocator)
+	vertex_source, vertex_err := os.read_entire_file_from_path(vertex_filename, temp_allocator)
 
-	if source_err != nil {
-		return nil, { message = "Cannot read the file", file = filename }, false
+	if vertex_err != nil {
+		return nil, { message = "Cannot read the file", file = vertex_filename }, false
 	}
 
-	return compile(source, filename, load_include_from_disk, options, allocator, temp_allocator, error_allocator)
+	fragment_source, fragment_err := os.read_entire_file_from_path(
+		fragment_filename,
+		temp_allocator,
+	)
+
+	if fragment_err != nil {
+		return nil, { message = "Cannot read the file", file = fragment_filename }, false
+	}
+
+	return compile(
+		vertex_source,
+		fragment_source,
+		vertex_filename,
+		fragment_filename,
+		load_include_from_disk,
+		options,
+		allocator,
+		temp_allocator,
+		error_allocator,
+	)
 }
 
 main :: proc() {
-	input: string
+	vertex_input: string
+	fragment_input: string
 	output: string
 	dump_dir: string
 	targets: bit_set[Target]
@@ -51,14 +77,36 @@ main :: proc() {
 		} else if strings.has_prefix(arg, "-") {
 			fmt.eprintfln("Unknown option %s", arg)
 			os.exit(1)
+		} else if vertex_input == "" {
+			vertex_input = arg
+		} else if fragment_input == "" {
+			fragment_input = arg
 		} else {
-			input = arg
+			fmt.eprintfln("Unexpected argument %s", arg)
+			os.exit(1)
 		}
 	}
 
-	if input == "" {
-		fmt.eprintln("Usage: shader_compiler shader.glsl [-out:shader.k2shader] [-dump:folder] [-glsl] [-glsl-es] [-spirv] [-dxbc] [-no-opt]")
-		fmt.eprintln("All targets are compiled when none is chosen.")
+	show_usage := false
+
+	if fragment_input == "" {
+		show_usage = true
+	}
+
+	if output == "" {
+		show_usage = true
+	}
+
+	if show_usage {
+		fmt.eprintln(
+			"Usage: shader_compiler vertex.glsl fragment.glsl -out:shader.k2shader [-glsl] " +
+			"[-glsl-es] [-spirv] [-dxbc] [-no-opt] [-dump:folder]\n",
+		)
+		fmt.eprintln(
+			"Input shaders should be roughly GLSL version 330, minus the features that Karl2D " +
+			"don't support.\nAll targets (glsl, glsl-es, spirv, dxbc) are compiled when none is " +
+			"chosen.",
+		)
 		os.exit(1)
 	}
 
@@ -67,18 +115,21 @@ main :: proc() {
 		no_optimization = no_optimization,
 	}
 
-	compiled, error, ok := compile_from_file(input, options)
+	compiled, error, ok := compile_from_files(
+		vertex_input,
+		fragment_input,
+		options,
+		context.allocator,
+		context.temp_allocator,
+		context.temp_allocator,
+	)
 
 	if !ok {
 		fmt.eprintfln("%s(%d): %s", error.file, error.line, error.message)
 		os.exit(1)
 	}
 
-	if output == "" {
-		output = strings.concatenate({ input, ".k2shader" })
-	}
-
-	if os.write_entire_file(output, compiled) != nil {
+	if os.write_entire_file(output, ([]u8)(compiled)) != nil {
 		fmt.eprintfln("Cannot write %s", output)
 		os.exit(1)
 	}
@@ -95,15 +146,21 @@ main :: proc() {
 	}
 
 	os.make_directory(dump_dir)
-	view, _ := compiled_shader_view(compiled)
+	csi, _ := compiled_shader_info(compiled)
 
 	for target in Target {
-		if target not_in view.targets {
+		if target not_in csi.targets {
 			continue
 		}
 
-		vertex_err := os.write_entire_file(fmt.tprintf("%s/%s", dump_dir, names[target][0]), view.code[target].vertex)
-		fragment_err := os.write_entire_file(fmt.tprintf("%s/%s", dump_dir, names[target][1]), view.code[target].fragment)
+		vertex_err := os.write_entire_file(
+			fmt.tprintf("%s/%s", dump_dir, names[target][0]),
+			csi.code[target].vertex,
+		)
+		fragment_err := os.write_entire_file(
+			fmt.tprintf("%s/%s", dump_dir, names[target][1]),
+			csi.code[target].fragment,
+		)
 
 		if vertex_err != nil || fragment_err != nil {
 			fmt.eprintfln("Cannot write to %s", dump_dir)

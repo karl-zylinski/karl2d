@@ -49,49 +49,49 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: odin test tests/memory_leak -define:KARL2D_RENDER_BACKEND=nil -define:KARL2D_AUDIO_BACKEND=nil -define:ODIN_TEST_THREADS=1
 
-      - name: raylib_ports/shaders_texture_waves
-        run: odin check examples/raylib_ports/shaders_texture_waves -no-threaded-checker -vet -strict-style
+      - name: raylib_shaders_texture_waves
+        run: odin check examples/raylib_shaders_texture_waves -no-threaded-checker -vet -strict-style
 
-      - name: raylib_ports/shaders_texture_waves (debug)
-        run: odin check examples/raylib_ports/shaders_texture_waves -no-threaded-checker -vet -strict-style -debug
+      - name: raylib_shaders_texture_waves (debug)
+        run: odin check examples/raylib_shaders_texture_waves -no-threaded-checker -vet -strict-style -debug
 
-      - name: raylib_ports/shaders_texture_waves (gl)
-        run: odin check examples/raylib_ports/shaders_texture_waves -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=gl
+      - name: raylib_shaders_texture_waves (gl)
+        run: odin check examples/raylib_shaders_texture_waves -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=gl
 
-      - name: raylib_ports/shaders_texture_waves (gl, debug)
-        run: odin check examples/raylib_ports/shaders_texture_waves -no-threaded-checker -vet -strict-style -debug -define:KARL2D_RENDER_BACKEND=gl
+      - name: raylib_shaders_texture_waves (gl, debug)
+        run: odin check examples/raylib_shaders_texture_waves -no-threaded-checker -vet -strict-style -debug -define:KARL2D_RENDER_BACKEND=gl
 
-      - name: raylib_ports/shaders_texture_waves (nil)
-        run: odin check examples/raylib_ports/shaders_texture_waves -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=nil
+      - name: raylib_shaders_texture_waves (nil)
+        run: odin check examples/raylib_shaders_texture_waves -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=nil
 
-      - name: raylib_ports/shaders_texture_waves (nil, debug)
-        run: odin check examples/raylib_ports/shaders_texture_waves -no-threaded-checker -vet -strict-style -debug -define:KARL2D_RENDER_BACKEND=nil
+      - name: raylib_shaders_texture_waves (nil, debug)
+        run: odin check examples/raylib_shaders_texture_waves -no-threaded-checker -vet -strict-style -debug -define:KARL2D_RENDER_BACKEND=nil
 
-      - name: raylib_ports/bunnymark
-        run: odin check examples/raylib_ports/bunnymark -no-threaded-checker -vet -strict-style
+      - name: raylib_bunnymark
+        run: odin check examples/raylib_bunnymark -no-threaded-checker -vet -strict-style
 
-      - name: raylib_ports/bunnymark (debug)
-        run: odin check examples/raylib_ports/bunnymark -no-threaded-checker -vet -strict-style -debug
+      - name: raylib_bunnymark (debug)
+        run: odin check examples/raylib_bunnymark -no-threaded-checker -vet -strict-style -debug
 
-      - name: raylib_ports/bunnymark (gl)
-        run: odin check examples/raylib_ports/bunnymark -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=gl
+      - name: raylib_bunnymark (gl)
+        run: odin check examples/raylib_bunnymark -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=gl
 
-      - name: raylib_ports/bunnymark (gl, debug)
-        run: odin check examples/raylib_ports/bunnymark -no-threaded-checker -vet -strict-style -debug -define:KARL2D_RENDER_BACKEND=gl
+      - name: raylib_bunnymark (gl, debug)
+        run: odin check examples/raylib_bunnymark -no-threaded-checker -vet -strict-style -debug -define:KARL2D_RENDER_BACKEND=gl
 
-      - name: raylib_ports/bunnymark (nil)
-        run: odin check examples/raylib_ports/bunnymark -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=nil
+      - name: raylib_bunnymark (nil)
+        run: odin check examples/raylib_bunnymark -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=nil
 
-      - name: raylib_ports/bunnymark (nil, debug)
-        run: odin check examples/raylib_ports/bunnymark -no-threaded-checker -vet -strict-style -debug -define:KARL2D_RENDER_BACKEND=nil
+      - name: raylib_bunnymark (nil, debug)
+        run: odin check examples/raylib_bunnymark -no-threaded-checker -vet -strict-style -debug -define:KARL2D_RENDER_BACKEND=nil
 
-      - name: raylib_ports/bunnymark (web)
+      - name: raylib_bunnymark (web)
         if: matrix.os == 'ubuntu-latest'
-        run: odin run build_web -no-threaded-checker -vet -strict-style -- examples/raylib_ports/bunnymark
+        run: odin run build_web -no-threaded-checker -vet -strict-style -- examples/raylib_bunnymark
 
-      - name: raylib_ports/bunnymark (web, debug)
+      - name: raylib_bunnymark (web, debug)
         if: matrix.os == 'ubuntu-latest'
-        run: odin run build_web -no-threaded-checker -vet -strict-style -- examples/raylib_ports/bunnymark -debug
+        run: odin run build_web -no-threaded-checker -vet -strict-style -- examples/raylib_bunnymark -debug
 
       - name: verify karl2d.doc.odin
         run: odin run tools/api_verifier

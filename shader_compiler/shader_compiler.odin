@@ -1,3 +1,4 @@
+#+vet explicit-allocators
 package karl2d_shader_compiler
 
 import "base:runtime"
@@ -16,7 +17,7 @@ Stage :: enum u8 {
 	Fragment,
 }
 
-Load_Include_Proc :: proc(filename: string) -> (data: []u8, ok: bool)
+Load_Include_Proc :: proc(filename: string, allocator: runtime.Allocator) -> (data: []u8, ok: bool)
 
 Compile_Options :: struct {
 	targets: bit_set[Target],
@@ -27,6 +28,7 @@ Compile_Options :: struct {
 Source_File :: struct {
 	name: string,
 	source: []u8,
+	included: bool,
 }
 
 Expr_Index :: distinct i32
@@ -190,6 +192,7 @@ Decl :: struct {
 
 Compiler :: struct {
 	allocator: runtime.Allocator,
+	error_allocator: runtime.Allocator,
 	options: Compile_Options,
 	load_include: Load_Include_Proc,
 	files: [dynamic]Source_File,
@@ -205,9 +208,8 @@ Compiler :: struct {
 	decls: [dynamic]Decl,
 	scope: [dynamic]Var_Index,
 	scope_marks: [dynamic]int,
+	visible_local_structs: int,
 	stage: Stage,
-	stage_scope_start: int,
-	seen_stages: bit_set[Stage],
 	cur_func: Func_Index,
 	loop_depth: int,
 	switch_depth: int,
@@ -241,8 +243,8 @@ compile_error :: proc(c: ^Compiler, file: u16, line: i32, format: string, args: 
 	}
 
 	c.error = {
-		message = fmt.aprintf(format, ..args, allocator = c.allocator),
-		file = name,
+		message = fmt.aprintf(format, ..args, allocator = c.error_allocator),
+		file = fmt.aprint(name, allocator = c.error_allocator),
 		line = int(line),
 	}
 
@@ -252,19 +254,32 @@ compile_error :: proc(c: ^Compiler, file: u16, line: i32, format: string, args: 
 }
 
 compile_from_bytes :: proc(
-	bytes: []u8,
+	vertex_source: []u8,
+	fragment_source: []u8,
 	options := Compile_Options {},
 	allocator := context.allocator,
 	temp_allocator := context.temp_allocator,
 	error_allocator := context.temp_allocator,
 	load_include: Load_Include_Proc = nil,
 ) -> (Compiled_Shader, Compile_Error, bool) {
-	return compile(bytes, "", load_include, options, allocator, temp_allocator, error_allocator)
+	return compile(
+		vertex_source,
+		fragment_source,
+		"vertex",
+		"fragment",
+		load_include,
+		options,
+		allocator,
+		temp_allocator,
+		error_allocator,
+	)
 }
 
 compile :: proc(
-	source: []u8,
-	filename: string,
+	vertex_source: []u8,
+	fragment_source: []u8,
+	vertex_filename: string,
+	fragment_filename: string,
 	load_include: Load_Include_Proc,
 	options: Compile_Options,
 	allocator := context.allocator,
@@ -273,42 +288,62 @@ compile :: proc(
 ) -> (Compiled_Shader, Compile_Error, bool) {
 	c := new(Compiler, temp_allocator)
 	c.allocator = temp_allocator
+	c.error_allocator = error_allocator
 	c.options = options
 	c.load_include = load_include
-	context.allocator = temp_allocator
 
 	if c.options.targets == {} {
 		c.options.targets = ~bit_set[Target]{}
 	}
 
-	c.files = make([dynamic]Source_File, 0, 4)
-	c.tokens = make([dynamic]Token, 0, len(source) / 3 + 16)
-	c.types = make([dynamic]Type, 0, 64)
-	c.exprs = make([dynamic]Expr, 1, len(source) / 6 + 64)
-	c.expr_args = make([dynamic]Expr_Index, 0, 256)
-	c.stmts = make([dynamic]Stmt, 1, 256)
-	c.vars = make([dynamic]Var, 1, 128)
-	c.funcs = make([dynamic]Func, 1, 32)
-	c.decls = make([dynamic]Decl, 0, 64)
-	c.scope = make([dynamic]Var_Index, 0, 128)
-	c.scope_marks = make([dynamic]int, 0, 32)
-	c.uniforms = make([dynamic]Var_Index, 0, 16)
-	c.textures = make([dynamic]Var_Index, 0, 8)
-	c.inputs = make([dynamic]Var_Index, 0, 8)
-	c.varyings = make([dynamic]Varying, 0, 8)
-
-	init_types(c)
-	append(&c.files, Source_File { name = filename, source = source })
+	source_len := len(vertex_source) + len(fragment_source)
+	c.files = make([dynamic]Source_File, 0, 8, c.allocator)
+	c.macros = make([dynamic]Macro, 0, 16, c.allocator)
+	c.tokens = make([dynamic]Token, 0, source_len / 2 + 16, c.allocator)
+	append(
+		&c.files,
+		Source_File { name = vertex_filename, source = vertex_source, included = true },
+	)
+	append(&c.files, Source_File { name = fragment_filename, source = fragment_source })
+	append(&c.tokens, Token { kind = .Stage_Vertex, file = 0, line = 1 })
 	lex_file(c, 0)
+	clear(&c.macros)
+
+	for &f in c.files {
+		f.included = false
+	}
+
+	c.files[1].included = true
+	append(&c.tokens, Token { kind = .Stage_Fragment, file = 1, line = 1 })
+
+	if !c.failed {
+		lex_file(c, 1)
+	}
+
 	last_line := i32(1)
 
-	for ch in source {
+	for ch in fragment_source {
 		if ch == '\n' {
 			last_line += 1
 		}
 	}
 
-	append(&c.tokens, Token { kind = .EOF, file = 0, line = last_line })
+	append(&c.tokens, Token { kind = .EOF, file = 1, line = last_line })
+	token_count := len(c.tokens)
+	c.types = make([dynamic]Type, 0, 64, c.allocator)
+	c.exprs = make([dynamic]Expr, 1, token_count * 3 / 4 + 64, c.allocator)
+	c.expr_args = make([dynamic]Expr_Index, 0, token_count / 2 + 32, c.allocator)
+	c.stmts = make([dynamic]Stmt, 1, token_count / 5 + 32, c.allocator)
+	c.vars = make([dynamic]Var, 1, token_count / 8 + 32, c.allocator)
+	c.funcs = make([dynamic]Func, 1, token_count / 24 + 16, c.allocator)
+	c.decls = make([dynamic]Decl, 0, token_count / 16 + 16, c.allocator)
+	c.scope = make([dynamic]Var_Index, 0, 128, c.allocator)
+	c.scope_marks = make([dynamic]int, 0, 32, c.allocator)
+	c.uniforms = make([dynamic]Var_Index, 0, token_count / 48 + 16, c.allocator)
+	c.textures = make([dynamic]Var_Index, 0, MAX_TEXTURES, c.allocator)
+	c.inputs = make([dynamic]Var_Index, 0, 8, c.allocator)
+	c.varyings = make([dynamic]Varying, 0, 16, c.allocator)
+	init_types(c)
 
 	if !c.failed {
 		parse_program(c)
@@ -323,13 +358,7 @@ compile :: proc(
 	}
 
 	if c.failed {
-		error := Compile_Error {
-			message = fmt.aprint(c.error.message, allocator = error_allocator),
-			file = fmt.aprint(c.error.file, allocator = error_allocator),
-			line = c.error.line,
-		}
-
-		return nil, error, false
+		return nil, c.error, false
 	}
 
 	code: [Target]Target_Code
@@ -355,15 +384,9 @@ compile :: proc(
 	}
 
 	if c.failed {
-		error := Compile_Error {
-			message = fmt.aprint(c.error.message, allocator = error_allocator),
-			file = fmt.aprint(c.error.file, allocator = error_allocator),
-			line = c.error.line,
-		}
-
-		return nil, error, false
+		return nil, c.error, false
 	}
 
 	bytes := serialize_compiled_shader(c, code, allocator)
-	return bytes, {}, true
+	return Compiled_Shader(bytes), {}, true
 }

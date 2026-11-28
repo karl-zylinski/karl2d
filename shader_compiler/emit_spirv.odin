@@ -1,3 +1,5 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 import "core:slice"
@@ -75,7 +77,13 @@ spv_op :: proc(buf: ^[dynamic]u32, opcode: u32, operands: ..u32) {
 	append(buf, ..operands)
 }
 
-spv_op_string :: proc(buf: ^[dynamic]u32, opcode: u32, before: []u32, str: string, after: []u32 = {}) {
+spv_op_string :: proc(
+	buf: ^[dynamic]u32,
+	opcode: u32,
+	before: []u32,
+	str: string,
+	after: []u32 = {},
+) {
 	str_words := len(str) / 4 + 1
 	append(buf, u32(1 + len(before) + str_words + len(after)) << 16 | opcode)
 	append(buf, ..before)
@@ -298,7 +306,13 @@ spv_uniform_type :: proc(g: ^Spv, t: Type_Index) -> Type_Index {
 
 spv_local :: proc(g: ^Spv, t: Type_Index) -> u32 {
 	id := spv_id(g)
-	spv_op(&g.fn_vars, 59, spv_ptr_type(g, spv_type(g, t), SPV_STORAGE_FUNCTION), id, SPV_STORAGE_FUNCTION)
+	spv_op(
+		&g.fn_vars,
+		59,
+		spv_ptr_type(g, spv_type(g, t), SPV_STORAGE_FUNCTION),
+		id,
+		SPV_STORAGE_FUNCTION,
+	)
 	return id
 }
 
@@ -637,27 +651,32 @@ spv_function :: proc(g: ^Spv, fi: Func_Index) {
 }
 
 emit_spirv :: proc(c: ^Compiler, stage: Stage) -> []u8 {
-	context.allocator = c.allocator
-
 	g := &Spv {
 		c = c,
 		stage = stage,
 		next_id = 1,
-		type_ids = make([]u32, len(c.types) + 64),
-		var_ids = make([]u32, len(c.vars)),
-		var_storage = make([]u32, len(c.vars)),
-		var_member = make([]i32, len(c.vars)),
-		func_ids = make([]u32, len(c.funcs)),
-		stmt_labels = make([]u32, len(c.stmts)),
-		file_ids = make([]u32, len(c.files)),
+		type_ids = make([]u32, len(c.types) + 64, c.allocator),
+		var_ids = make([]u32, len(c.vars), c.allocator),
+		var_storage = make([]u32, len(c.vars), c.allocator),
+		var_member = make([]i32, len(c.vars), c.allocator),
+		func_ids = make([]u32, len(c.funcs), c.allocator),
+		stmt_labels = make([]u32, len(c.stmts), c.allocator),
+		file_ids = make([]u32, len(c.files), c.allocator),
 	}
 
-	g.debug = make([dynamic]u32, 0, 256)
-	g.annotations = make([dynamic]u32, 0, 128)
-	g.globals = make([dynamic]u32, 0, 512)
-	g.code = make([dynamic]u32, 0, 4096)
-	g.fn_vars = make([dynamic]u32, 0, 128)
-	g.body = make([dynamic]u32, 0, 2048)
+	g.debug = make([dynamic]u32, 0, 256, c.allocator)
+	g.annotations = make([dynamic]u32, 0, 128, c.allocator)
+	g.globals = make([dynamic]u32, 0, 512, c.allocator)
+	g.code = make([dynamic]u32, 0, 4096, c.allocator)
+	g.fn_vars = make([dynamic]u32, 0, 128, c.allocator)
+	g.body = make([dynamic]u32, 0, 2048, c.allocator)
+	g.interface = make([dynamic]u32, 0, 16, c.allocator)
+	g.ptr_types = make([dynamic]Spv_Ptr_Type, 0, 32, c.allocator)
+	g.consts = make([dynamic]Spv_Const, 0, 64, c.allocator)
+	g.composite_consts = make([dynamic]Spv_Const, 0, 32, c.allocator)
+	g.fn_types = make([dynamic]Spv_Fn_Type, 0, 16, c.allocator)
+	g.loop_merges = make([dynamic]u32, 0, 16, c.allocator)
+	g.loop_continues = make([dynamic]u32, 0, 16, c.allocator)
 	g.ext_glsl = spv_id(g)
 
 	for f, f_idx in c.files {
@@ -683,7 +702,7 @@ emit_spirv :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 	}
 
 	if constants_used {
-		members := make([]u32, len(c.uniforms) + 1)
+		members := make([]u32, len(c.uniforms) + 1, c.allocator)
 
 		for u, u_idx in c.uniforms {
 			members[u_idx + 1] = spv_type(g, spv_uniform_type(g, c.vars[u].type))
@@ -702,7 +721,13 @@ emit_spirv :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		}
 
 		g.constants_var = spv_id(g)
-		spv_op(&g.globals, 59, spv_ptr_type(g, block, SPV_STORAGE_UNIFORM), g.constants_var, SPV_STORAGE_UNIFORM)
+		spv_op(
+			&g.globals,
+			59,
+			spv_ptr_type(g, block, SPV_STORAGE_UNIFORM),
+			g.constants_var,
+			SPV_STORAGE_UNIFORM,
+		)
 		spv_decorate(g, g.constants_var, 34, 0)
 		spv_decorate(g, g.constants_var, 33, SPV_CONSTANTS_BINDING)
 	}
@@ -803,7 +828,12 @@ emit_spirv :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 	}
 
 	main_id := g.func_ids[c.main_funcs[stage]]
-	out := make([dynamic]u32, 0, 64 + len(g.debug) + len(g.annotations) + len(g.globals) + len(g.code))
+	out := make(
+		[dynamic]u32,
+		0,
+		64 + len(g.debug) + len(g.annotations) + len(g.globals) + len(g.code),
+		c.allocator,
+	)
 	append(&out, 0x07230203, 0x00010000, 0, g.next_id, 0)
 	spv_op(&out, 17, 1)
 

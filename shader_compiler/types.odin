@@ -1,3 +1,5 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 Scalar :: enum u8 {
@@ -33,6 +35,10 @@ Type :: struct {
 	len: i32,
 	name: string,
 	fields: []Field,
+	local_name: string,
+	scope_depth: i32,
+	hidden: bool,
+	stage: Stage,
 }
 
 T_NONE :: Type_Index(0)
@@ -232,6 +238,10 @@ type_name :: proc(c: ^Compiler, t: Type_Index) -> string {
 
 	if ty.kind == .Array {
 		return "array"
+	}
+
+	if ty.local_name != "" {
+		return ty.local_name
 	}
 
 	return ty.name

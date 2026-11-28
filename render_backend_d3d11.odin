@@ -22,8 +22,6 @@ RENDER_BACKEND_D3D11 :: Render_Backend_Interface {
 	set_vsync = d3d11_set_vsync,
 	draw = d3d11_draw,
 	resize_swapchain = d3d11_resize_swapchain,
-	get_swapchain_width = d3d11_get_swapchain_width,
-	get_swapchain_height = d3d11_get_swapchain_height,
 	create_texture = d3d11_create_texture,
 	load_texture = d3d11_load_texture,
 	update_texture = d3d11_update_texture,
@@ -571,14 +569,6 @@ d3d11_resize_swapchain :: proc(s: ^D3D11_State, w, h: int) {
 	d3d11_create_swapchain(s, w, h)
 }
 
-d3d11_get_swapchain_width :: proc(s: ^D3D11_State) -> int {
-	return s.width
-}
-
-d3d11_get_swapchain_height :: proc(s: ^D3D11_State) -> int {
-	return s.height
-}
-
 _d3d11_create_texture :: proc(
 	s: ^D3D11_State,
 	width: int,
@@ -1033,13 +1023,13 @@ d3d11_get_texture_sampler :: proc(s: ^D3D11_State, sampler: Texture_Sampler) -> 
 
 d3d11_load_shader :: proc(
 	s: ^D3D11_State,
-	compiled: sc.Compiled_Shader_View,
+	csi: sc.Compiled_Shader_Info,
 	inputs: []Shader_Input,
 ) -> (
 	_handle: Shader_Handle,
 	_ok: bool,
 ) {
-	code := compiled.code[.DXBC]
+	code := csi.code[.DXBC]
 	d3d_shd: D3D11_Shader
 
 	err := s.device->CreateVertexShader(
@@ -1090,9 +1080,9 @@ d3d11_load_shader :: proc(
 		return
 	}
 
-	if compiled.constants_size > 0 {
+	if csi.constants_size > 0 {
 		constant_buffer_desc := d3d11.BUFFER_DESC{
-			ByteWidth      = u32(compiled.constants_size),
+			ByteWidth      = u32(csi.constants_size),
 			Usage          = .DYNAMIC,
 			BindFlags      = {.CONSTANT_BUFFER},
 			CPUAccessFlags = {.WRITE},
@@ -1107,8 +1097,8 @@ d3d11_load_shader :: proc(
 		}
 	}
 
-	d3d_shd.num_textures = compiled.num_textures
-	d3d_shd.vertex_textures = compiled.vertex_textures
+	d3d_shd.num_textures = csi.num_textures
+	d3d_shd.vertex_textures = csi.vertex_textures
 	h, h_add_err := hm.add(&s.shaders, d3d_shd)
 
 	if h_add_err != nil {

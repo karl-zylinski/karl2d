@@ -22,8 +22,6 @@ RENDER_BACKEND_GL :: Render_Backend_Interface {
 	set_vsync = gl_set_vsync,
 	draw = gl_draw,
 	resize_swapchain = gl_resize_swapchain,
-	get_swapchain_width = gl_get_swapchain_width,
-	get_swapchain_height = gl_get_swapchain_height,
 	create_texture = gl_create_texture,
 	load_texture = gl_load_texture,
 	update_texture = gl_update_texture,
@@ -382,14 +380,6 @@ gl_resize_swapchain :: proc(s: ^GL_State, w, h: int) {
 	s.height = h
 	gl.Viewport(0, 0, i32(w), i32(h))
 	s.glue->viewport_resized()
-}
-
-gl_get_swapchain_width :: proc(s: ^GL_State) -> int {
-	return s.width
-}
-
-gl_get_swapchain_height :: proc(s: ^GL_State) -> int {
-	return s.height
 }
 
 // GL hands out errors through a queue instead of return values, and nothing else in this backend
@@ -804,13 +794,13 @@ gl_link_shader :: proc(vs_shader: u32, fs_shader: u32, err_buf: []u8, err_msg: ^
 
 gl_load_shader :: proc(
 	s: ^GL_State,
-	compiled: sc.Compiled_Shader_View,
+	csi: sc.Compiled_Shader_Info,
 	inputs: []Shader_Input,
 ) -> (
 	_handle: Shader_Handle,
 	_ok: bool,
 ) {
-	code := compiled.code[GL_SHADER_FORMAT]
+	code := csi.code[GL_SHADER_FORMAT]
 
 	@static err: [1024]u8
 	err_msg: string
@@ -891,22 +881,22 @@ gl_load_shader :: proc(
 
 	gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 
-	if compiled.constants_size > 0 {
+	if csi.constants_size > 0 {
 		block_index := gl.GetUniformBlockIndex(program, sc.CONSTANTS_BLOCK_NAME)
 
 		if block_index != gl.INVALID_INDEX {
 			gl.UniformBlockBinding(program, block_index, 0)
 			gl.GenBuffers(1, &gl_shd.constant_buffer)
 			gl.BindBuffer(gl.UNIFORM_BUFFER, gl_shd.constant_buffer)
-			gl.BufferData(gl.UNIFORM_BUFFER, compiled.constants_size, nil, gl.DYNAMIC_DRAW)
+			gl.BufferData(gl.UNIFORM_BUFFER, csi.constants_size, nil, gl.DYNAMIC_DRAW)
 			gl.BindBuffer(gl.UNIFORM_BUFFER, 0)
 		}
 	}
 
-	gl_shd.texture_bindings = make([]GL_Texture_Binding, compiled.num_textures, s.allocator)
+	gl_shd.texture_bindings = make([]GL_Texture_Binding, csi.num_textures, s.allocator)
 
 	for &binding, binding_idx in gl_shd.texture_bindings {
-		name := sc.compiled_shader_texture(compiled, binding_idx).name
+		name := sc.compiled_shader_texture(csi, binding_idx).name
 		binding.loc = gl.GetUniformLocation(program, strings.clone_to_cstring(name, frame_allocator))
 	}
 

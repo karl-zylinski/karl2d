@@ -1,3 +1,5 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 import "core:strconv"
@@ -61,7 +63,14 @@ new_expr :: proc(c: ^Compiler, e: Expr) -> Expr_Index {
 	return Expr_Index(len(c.exprs) - 1)
 }
 
-new_literal :: proc(c: ^Compiler, type: Type_Index, ival: i64, fval: f64, file: u16, line: i32) -> Expr_Index {
+new_literal :: proc(
+	c: ^Compiler,
+	type: Type_Index,
+	ival: i64,
+	fval: f64,
+	file: u16,
+	line: i32,
+) -> Expr_Index {
 	return new_expr(c, Expr {
 		kind = .Literal,
 		type = type,
@@ -77,10 +86,24 @@ lookup_type :: proc(c: ^Compiler, tok: Token) -> Type_Index {
 		return known_names[tok.known].type
 	}
 
-	for i in int(T_FIRST_USER)..<len(c.types) {
-		t := c.types[i]
+	#reverse for t, i in c.types {
+		if i < int(T_FIRST_USER) {
+			break
+		}
 
-		if t.kind == .Struct && t.name == tok.text {
+		if t.kind != .Struct {
+			continue
+		}
+
+		if t.hidden {
+			continue
+		}
+
+		if t.local_name == tok.text {
+			return Type_Index(i)
+		}
+
+		if t.local_name == "" && t.name == tok.text {
 			return Type_Index(i)
 		}
 	}
@@ -215,7 +238,15 @@ convert_to :: proc(c: ^Compiler, e: Expr_Index, to: Type_Index, what: string) ->
 	}
 
 	if !can_convert(c, ex.type, to) {
-		compile_error(c, ex.file, ex.line, "Cannot convert %s from '%s' to '%s'", what, type_name(c, ex.type), type_name(c, to))
+		compile_error(
+			c,
+			ex.file,
+			ex.line,
+			"Cannot convert %s from '%s' to '%s'",
+			what,
+			type_name(c, ex.type),
+			type_name(c, to),
+		)
 		return e
 	}
 
@@ -228,7 +259,12 @@ Binary_Types :: struct {
 	result: Type_Index,
 }
 
-binary_types :: proc(c: ^Compiler, op: Token_Kind, ta: Type_Index, tb: Type_Index) -> (res: Binary_Types, ok: bool) {
+binary_types :: proc(
+	c: ^Compiler,
+	op: Token_Kind,
+	ta: Type_Index,
+	tb: Type_Index,
+) -> (res: Binary_Types, ok: bool) {
 	a := c.types[ta]
 	b := c.types[tb]
 
@@ -367,7 +403,13 @@ binary_types :: proc(c: ^Compiler, op: Token_Kind, ta: Type_Index, tb: Type_Inde
 	return
 }
 
-fold_binary :: proc(c: ^Compiler, op: Token_Kind, a: Expr_Index, b: Expr_Index, result_type: Type_Index) -> (e: Expr_Index, ok: bool) {
+fold_binary :: proc(
+	c: ^Compiler,
+	op: Token_Kind,
+	a: Expr_Index,
+	b: Expr_Index,
+	result_type: Type_Index,
+) -> (e: Expr_Index, ok: bool) {
 	ea := c.exprs[a]
 	eb := c.exprs[b]
 
@@ -511,7 +553,15 @@ check_binary :: proc(c: ^Compiler, op_tok: Token, a: Expr_Index, b: Expr_Index) 
 	types, types_ok := binary_types(c, op_tok.kind, ta, tb)
 
 	if !types_ok {
-		compile_error(c, op_tok.file, op_tok.line, "Operator '%s' cannot be used with '%s' and '%s'", op_tok.text, type_name(c, ta), type_name(c, tb))
+		compile_error(
+			c,
+			op_tok.file,
+			op_tok.line,
+			"Operator '%s' cannot be used with '%s' and '%s'",
+			op_tok.text,
+			type_name(c, ta),
+			type_name(c, tb),
+		)
 		return a
 	}
 
@@ -655,7 +705,13 @@ check_assign :: proc(c: ^Compiler, op_tok: Token, lhs: Expr_Index, rhs: Expr_Ind
 	}
 
 	if !is_lvalue(c, lhs) {
-		compile_error(c, op_tok.file, op_tok.line, "The left side of '%s' cannot be assigned to", op_tok.text)
+		compile_error(
+			c,
+			op_tok.file,
+			op_tok.line,
+			"The left side of '%s' cannot be assigned to",
+			op_tok.text,
+		)
 		return lhs
 	}
 
@@ -670,7 +726,15 @@ check_assign :: proc(c: ^Compiler, op_tok: Token, lhs: Expr_Index, rhs: Expr_Ind
 		types, types_ok := binary_types(c, compound_op(op_tok.kind), lhs_type, rhs_type)
 
 		if !types_ok || types.a != lhs_type || types.result != lhs_type {
-			compile_error(c, op_tok.file, op_tok.line, "Operator '%s' cannot be used with '%s' and '%s'", op_tok.text, type_name(c, lhs_type), type_name(c, rhs_type))
+			compile_error(
+				c,
+				op_tok.file,
+				op_tok.line,
+				"Operator '%s' cannot be used with '%s' and '%s'",
+				op_tok.text,
+				type_name(c, lhs_type),
+				type_name(c, rhs_type),
+			)
 			return lhs
 		}
 
@@ -750,7 +814,14 @@ parse_ternary :: proc(c: ^Compiler) -> Expr_Index {
 	} else if can_convert(c, tb, ta) {
 		b = make_cast(c, b, ta)
 	} else {
-		compile_error(c, tok.file, tok.line, "The two results of '?' have different types: '%s' and '%s'", type_name(c, ta), type_name(c, tb))
+		compile_error(
+			c,
+			tok.file,
+			tok.line,
+			"The two results of '?' have different types: '%s' and '%s'",
+			type_name(c, ta),
+			type_name(c, tb),
+		)
 		return cond
 	}
 
@@ -821,7 +892,14 @@ parse_unary :: proc(c: ^Compiler) -> Expr_Index {
 	#partial switch k {
 	case .Plus, .Minus:
 		if !type_is_numeric(c, ea.type) {
-			compile_error(c, tok.file, tok.line, "Operator '%s' cannot be used with '%s'", tok.text, type_name(c, ea.type))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"Operator '%s' cannot be used with '%s'",
+				tok.text,
+				type_name(c, ea.type),
+			)
 			return a
 		}
 
@@ -841,7 +919,13 @@ parse_unary :: proc(c: ^Compiler) -> Expr_Index {
 
 	case .Not:
 		if ea.type != T_BOOL {
-			compile_error(c, tok.file, tok.line, "Operator '!' needs a bool but got '%s'", type_name(c, ea.type))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"Operator '!' needs a bool but got '%s'",
+				type_name(c, ea.type),
+			)
 			return a
 		}
 
@@ -851,7 +935,13 @@ parse_unary :: proc(c: ^Compiler) -> Expr_Index {
 
 	case .Tilde:
 		if !type_is_scalar_or_vector(c, ea.type) || (ty.scalar != .Int && ty.scalar != .Uint) {
-			compile_error(c, tok.file, tok.line, "Operator '~' needs an integer but got '%s'", type_name(c, ea.type))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"Operator '~' needs an integer but got '%s'",
+				type_name(c, ea.type),
+			)
 			return a
 		}
 
@@ -911,7 +1001,13 @@ parse_postfix :: proc(c: ^Compiler) -> Expr_Index {
 			idx_type := c.exprs[idx].type
 
 			if idx_type != T_INT && idx_type != T_UINT {
-				compile_error(c, tok.file, tok.line, "An index must be an int but got '%s'", type_name(c, idx_type))
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"An index must be an int but got '%s'",
+					type_name(c, idx_type),
+				)
 				return e
 			}
 
@@ -933,14 +1029,27 @@ parse_postfix :: proc(c: ^Compiler) -> Expr_Index {
 				limit = int(base.size)
 
 			case:
-				compile_error(c, tok.file, tok.line, "'%s' cannot be indexed", type_name(c, c.exprs[e].type))
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"'%s' cannot be indexed",
+					type_name(c, c.exprs[e].type),
+				)
 				return e
 			}
 
 			idx_expr := c.exprs[idx]
 
 			if idx_expr.kind == .Literal && (idx_expr.ival < 0 || int(idx_expr.ival) >= limit) {
-				compile_error(c, tok.file, tok.line, "Index %d is out of range, the size is %d", idx_expr.ival, limit)
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"Index %d is out of range, the size is %d",
+					idx_expr.ival,
+					limit,
+				)
 				return e
 			}
 
@@ -971,10 +1080,19 @@ parse_postfix :: proc(c: ^Compiler) -> Expr_Index {
 			base_type := c.exprs[e].type
 			base := c.types[base_type]
 
-			if name.text == "length" && peek(c) == .LParen && (base.kind == .Array || base.kind == .Vector || base.kind == .Matrix) {
+			if name.text == "length" &&
+			   peek(c) == .LParen &&
+			   (base.kind == .Array || base.kind == .Vector || base.kind == .Matrix) {
 				advance(c)
 				expect(c, .RParen, "')'")
-				e = new_literal(c, T_INT, base.kind == .Array ? i64(base.len) : i64(base.size), 0, name.file, name.line)
+				e = new_literal(
+					c,
+					T_INT,
+					base.kind == .Array ? i64(base.len) : i64(base.size),
+					0,
+					name.file,
+					name.line,
+				)
 				continue
 			}
 
@@ -989,7 +1107,14 @@ parse_postfix :: proc(c: ^Compiler) -> Expr_Index {
 				}
 
 				if field == -1 {
-					compile_error(c, name.file, name.line, "'%s' has no field called '%s'", base.name, name.text)
+					compile_error(
+						c,
+						name.file,
+						name.line,
+						"'%s' has no field called '%s'",
+						base.name,
+						name.text,
+					)
 					return e
 				}
 
@@ -1006,7 +1131,14 @@ parse_postfix :: proc(c: ^Compiler) -> Expr_Index {
 			}
 
 			if base.kind != .Vector || len(name.text) > 4 {
-				compile_error(c, name.file, name.line, "'%s' has no field called '%s'", type_name(c, base_type), name.text)
+				compile_error(
+					c,
+					name.file,
+					name.line,
+					"'%s' has no field called '%s'",
+					type_name(c, base_type),
+					name.text,
+				)
 				return e
 			}
 
@@ -1029,7 +1161,14 @@ parse_postfix :: proc(c: ^Compiler) -> Expr_Index {
 				}
 
 				if !sw_ok || set != first_set || index >= base.size {
-					compile_error(c, name.file, name.line, "'%s' is not a valid swizzle of '%s'", name.text, base.name)
+					compile_error(
+						c,
+						name.file,
+						name.line,
+						"'%s' is not a valid swizzle of '%s'",
+						name.text,
+						base.name,
+					)
 					return e
 				}
 
@@ -1044,7 +1183,13 @@ parse_postfix :: proc(c: ^Compiler) -> Expr_Index {
 			tok := advance(c)
 
 			if !type_is_numeric(c, c.exprs[e].type) || !is_lvalue(c, e) {
-				compile_error(c, tok.file, tok.line, "Operator '%s' needs a numeric variable", tok.text)
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"Operator '%s' needs a numeric variable",
+					tok.text,
+				)
 				return e
 			}
 
@@ -1168,7 +1313,14 @@ parse_primary :: proc(c: ^Compiler) -> Expr_Index {
 
 		if peek(c) == .LParen {
 			if v != 0 && c.vars[v].kind != .Global && c.vars[v].kind != .Uniform {
-				compile_error(c, tok.file, tok.line, "'%s' is a variable here, so it cannot be called. A variable with the same name as a function hides the function", tok.text)
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"'%s' is a variable here, so it cannot be called. A variable with the same " +
+					"name as a function hides the function",
+					tok.text,
+				)
 				return 0
 			}
 
@@ -1316,7 +1468,14 @@ parse_construct :: proc(c: ^Compiler, tok: Token, base_type: Type_Index) -> Expr
 				line = tok.line,
 			})
 		} else if arg_type.kind != .Scalar {
-			compile_error(c, tok.file, tok.line, "Cannot make a '%s' from a '%s'", tok.text, type_name(c, c.exprs[args[0]].type))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"Cannot make a '%s' from a '%s'",
+				tok.text,
+				type_name(c, c.exprs[args[0]].type),
+			)
 			return 0
 		}
 
@@ -1330,7 +1489,14 @@ parse_construct :: proc(c: ^Compiler, tok: Token, base_type: Type_Index) -> Expr
 			arg_type := c.types[arg_type_idx]
 
 			if arg_type.kind != .Scalar && arg_type.kind != .Vector && arg_type.kind != .Matrix {
-				compile_error(c, tok.file, tok.line, "Cannot use a '%s' to make a '%s'", type_name(c, arg_type_idx), tok.text)
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"Cannot use a '%s' to make a '%s'",
+					type_name(c, arg_type_idx),
+					tok.text,
+				)
 				return 0
 			}
 
@@ -1342,7 +1508,14 @@ parse_construct :: proc(c: ^Compiler, tok: Token, base_type: Type_Index) -> Expr
 			total += type_component_count(c, arg_type_idx)
 
 			if arg_type.kind == .Matrix && ty.scalar != .Float {
-				compile_error(c, tok.file, tok.line, "Cannot use a '%s' to make a '%s'", type_name(c, arg_type_idx), tok.text)
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"Cannot use a '%s' to make a '%s'",
+					type_name(c, arg_type_idx),
+					tok.text,
+				)
 				return 0
 			}
 
@@ -1368,7 +1541,14 @@ parse_construct :: proc(c: ^Compiler, tok: Token, base_type: Type_Index) -> Expr
 			arg_type := c.types[arg_type_idx]
 
 			if arg_type.kind != .Scalar && arg_type.kind != .Vector {
-				compile_error(c, tok.file, tok.line, "Cannot use a '%s' to make a '%s'", type_name(c, arg_type_idx), tok.text)
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"Cannot use a '%s' to make a '%s'",
+					type_name(c, arg_type_idx),
+					tok.text,
+				)
 				return 0
 			}
 
@@ -1377,13 +1557,29 @@ parse_construct :: proc(c: ^Compiler, tok: Token, base_type: Type_Index) -> Expr
 		}
 
 		if total != int(ty.size) * int(ty.size) && !(count == 1 && total == 1) {
-			compile_error(c, tok.file, tok.line, "'%s' needs %d values but got %d", tok.text, int(ty.size) * int(ty.size), total)
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"'%s' needs %d values but got %d",
+				tok.text,
+				int(ty.size) * int(ty.size),
+				total,
+			)
 			return 0
 		}
 
 	case .Struct:
 		if count != len(ty.fields) {
-			compile_error(c, tok.file, tok.line, "'%s' has %d fields but got %d values", tok.text, len(ty.fields), count)
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"'%s' has %d fields but got %d values",
+				tok.text,
+				len(ty.fields),
+				count,
+			)
 			return 0
 		}
 
@@ -1393,7 +1589,14 @@ parse_construct :: proc(c: ^Compiler, tok: Token, base_type: Type_Index) -> Expr
 
 	case .Array:
 		if count != int(ty.len) {
-			compile_error(c, tok.file, tok.line, "The array has %d elements but got %d values", ty.len, count)
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"The array has %d elements but got %d values",
+				ty.len,
+				count,
+			)
 			return 0
 		}
 
@@ -1461,7 +1664,9 @@ parse_call :: proc(c: ^Compiler, tok: Token) -> Expr_Index {
 					continue
 				}
 
-				if pass == 1 && param.param_qualifier == .In && can_convert(c, arg_type, param.type) {
+				if pass == 1 &&
+				   param.param_qualifier == .In &&
+				   can_convert(c, arg_type, param.type) {
 					continue
 				}
 
@@ -1484,7 +1689,13 @@ parse_call :: proc(c: ^Compiler, tok: Token) -> Expr_Index {
 		f := c.funcs[match]
 
 		if match == c.cur_func {
-			compile_error(c, tok.file, tok.line, "'%s' calls itself, recursion is not allowed", tok.text)
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"'%s' calls itself, recursion is not allowed",
+				tok.text,
+			)
 			return 0
 		}
 
@@ -1493,7 +1704,14 @@ parse_call :: proc(c: ^Compiler, tok: Token) -> Expr_Index {
 
 			if param.param_qualifier != .In {
 				if !is_lvalue(c, args[p_idx]) {
-					compile_error(c, tok.file, tok.line, "Argument %d of '%s' must be a variable that can be written to", p_idx + 1, tok.text)
+					compile_error(
+						c,
+						tok.file,
+						tok.line,
+						"Argument %d of '%s' must be a variable that can be written to",
+						p_idx + 1,
+						tok.text,
+					)
 					return 0
 				}
 
@@ -1528,7 +1746,14 @@ parse_call :: proc(c: ^Compiler, tok: Token) -> Expr_Index {
 			strings.write_string(&given, type_name(c, c.exprs[args[i]].type))
 		}
 
-		compile_error(c, tok.file, tok.line, "No version of '%s' takes the arguments (%s)", tok.text, strings.to_string(given))
+		compile_error(
+			c,
+			tok.file,
+			tok.line,
+			"No version of '%s' takes the arguments (%s)",
+			tok.text,
+			strings.to_string(given),
+		)
 		return 0
 	}
 

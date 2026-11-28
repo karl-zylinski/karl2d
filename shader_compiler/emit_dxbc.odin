@@ -1,5 +1,8 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
+import "base:runtime"
 import "core:slice"
 
 DX_ADD :: 0
@@ -450,7 +453,11 @@ dx_src :: proc(g: ^Dx, v: Dx_Value, d: Dx_Value) {
 		swz[d.swizzle[i]] = v.swizzle[v.count == 1 ? 0 : i]
 	}
 
-	dx_operand(g, v, 4 | (u32(swz[0]) | u32(swz[1]) << 2 | u32(swz[2]) << 4 | u32(swz[3]) << 6) << 4)
+	dx_operand(
+		g,
+		v,
+		4 | (u32(swz[0]) | u32(swz[1]) << 2 | u32(swz[2]) << 4 | u32(swz[3]) << 6) << 4,
+	)
 }
 
 dx_positional :: proc(count: int) -> Dx_Value {
@@ -510,7 +517,11 @@ dx_move_result :: proc(g: ^Dx, dst: Dx_Value, src: Dx_Value, fresh_from: u32) {
 	if g.last_dst_register_index >= 0 && dx_is_whole_temp(g, dst) && dx_is_whole_temp(g, src) {
 		last := g.last_dst
 
-		if src.reg >= fresh_from && src.reg == last.reg && src.count == last.count && dst.count == src.count && dx_is_whole_temp(g, last) {
+		if src.reg >= fresh_from &&
+		   src.reg == last.reg &&
+		   src.count == last.count &&
+		   dst.count == src.count &&
+		   dx_is_whole_temp(g, last) {
 			g.code[g.last_dst_register_index] = dst.reg
 			g.last_dst.reg = dst.reg
 			return
@@ -707,7 +718,9 @@ dx_always_returns :: proc(c: ^Compiler, first: Stmt_Index) -> bool {
 			}
 
 		case .If:
-			if st.else_body != 0 && dx_always_returns(c, st.body) && dx_always_returns(c, st.else_body) {
+			if st.else_body != 0 &&
+			   dx_always_returns(c, st.body) &&
+			   dx_always_returns(c, st.else_body) {
 				return true
 			}
 		}
@@ -736,7 +749,14 @@ dx_is_guard :: proc(c: ^Compiler, st: Stmt) -> bool {
 	return dx_always_returns(c, st.body)
 }
 
-dx_returns :: proc(c: ^Compiler, first: Stmt_Index, tail: bool, in_loop: bool, wrap: ^bool, flag: ^bool) {
+dx_returns :: proc(
+	c: ^Compiler,
+	first: Stmt_Index,
+	tail: bool,
+	in_loop: bool,
+	wrap: ^bool,
+	flag: ^bool,
+) {
 	s := first
 
 	for s != 0 {
@@ -776,7 +796,13 @@ dx_epilogue :: proc(g: ^Dx) {
 	c := g.c
 
 	if g.stage == .Vertex {
-		out := Dx_Value { space = .Temp, reg = 0, count = 4, swizzle = { 0, 1, 2, 3 }, type = T_VEC4 }
+		out := Dx_Value {
+			space = .Temp,
+			reg = 0,
+			count = 4,
+			swizzle = { 0, 1, 2, 3 },
+			type = T_VEC4,
+		}
 		dx_output(g, 0, out, g.position)
 
 		for vary, vary_idx in c.varyings {
@@ -852,9 +878,14 @@ dx_stmts :: proc(g: ^Dx, first: Stmt_Index) {
 				g.has_call_result = false
 				v := c.vars[st.var]
 
-				if init.space == .Imm && init.count == c.types[v.type].size && !v.written && !v.dynamic_index {
+				if init.space == .Imm &&
+				   init.count == c.types[v.type].size &&
+				   !v.written &&
+				   !v.dynamic_index {
 					g.var_values[st.var] = init
-				} else if init.space != value.space || init.reg != value.reg || init.space != .Temp {
+				} else if init.space != value.space ||
+				          init.reg != value.reg ||
+				          init.space != .Temp {
 					dx_move_result(g, value, init, decl_mark)
 				}
 			}
@@ -1105,8 +1136,8 @@ Dx_Signature_Element :: struct {
 	rw_mask: u32,
 }
 
-dx_signature :: proc(g: ^Dx, elements: []Dx_Signature_Element) -> []u8 {
-	buf := make([dynamic]u8, 0, 8 + len(elements) * 24 + 64, g.c.allocator)
+dx_signature :: proc(elements: []Dx_Signature_Element, allocator: runtime.Allocator) -> []u8 {
+	buf := make([dynamic]u8, 0, 8 + len(elements) * 24 + 64, allocator)
 	put_u32(&buf, u32(len(elements)))
 	put_u32(&buf, 8)
 	names_start := 8 + len(elements) * 24
@@ -1161,21 +1192,24 @@ dx_decl :: proc(out: ^[dynamic]u32, opcode: u32, operand: u32, register: u32, ex
 }
 
 emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
-	context.allocator = c.allocator
-
 	g := &Dx {
 		c = c,
 		stage = stage,
-		var_values = make([]Dx_Value, len(c.vars)),
+		var_values = make([]Dx_Value, len(c.vars), c.allocator),
 	}
 
-	g.code = make([dynamic]u32, 0, 4096)
+	g.code = make([dynamic]u32, 0, 4096, c.allocator)
+	g.indexables = make([dynamic]u32, 0, 16, c.allocator)
+	g.frames = make([dynamic]Dx_Frame, 0, 16, c.allocator)
+	g.loops = make([dynamic]Stmt_Index, 0, 16, c.allocator)
+	g.markers = make([dynamic]Dx_Marker, 0, 256, c.allocator)
+	g.locals = make([dynamic]Dx_Local, 0, 64, c.allocator)
 	main_func := c.funcs[c.main_funcs[stage]]
 	append(&g.markers, Dx_Marker { 0, main_func.file, main_func.line })
 	g.mark_file = main_func.file
 	g.mark_line = main_func.line
-	inputs := make([dynamic]Dx_Signature_Element, 0, 16)
-	outputs := make([dynamic]Dx_Signature_Element, 0, 16)
+	inputs := make([dynamic]Dx_Signature_Element, 0, 16, c.allocator)
+	outputs := make([dynamic]Dx_Signature_Element, 0, 16, c.allocator)
 	varying_base := u32(1)
 	vertex_id_register := u32(len(c.inputs))
 	instance_id_register := u32(len(c.inputs) + 1)
@@ -1297,11 +1331,17 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		return nil
 	}
 
-	shader := make([dynamic]u32, 0, len(g.code) + 128)
+	shader := make([dynamic]u32, 0, len(g.code) + 128, c.allocator)
 	append(&shader, stage == .Vertex ? 0x00010040 : 0x00000040, 0)
 
 	if g.constants_used {
-		append(&shader, 89 | 4 << 24 | (g.constants_dynamic ? 0x800 : 0), 0x00208e46, 0, u32(c.constants_size / 16))
+		append(
+			&shader,
+			89 | 4 << 24 | (g.constants_dynamic ? 0x800 : 0),
+			0x00208e46,
+			0,
+			u32(c.constants_size / 16),
+		)
 	}
 
 	for t in 0..<len(c.textures) {
@@ -1334,16 +1374,45 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		}
 
 		if g.uses_vertex_id {
-			append(&inputs, Dx_Signature_Element { name = "SV_VertexID", system_value = 6, component_type = 1, register = vertex_id_register, mask = 1, rw_mask = 1 })
+			append(
+				&inputs,
+				Dx_Signature_Element {
+					name = "SV_VertexID",
+					system_value = 6,
+					component_type = 1,
+					register = vertex_id_register,
+					mask = 1,
+					rw_mask = 1,
+				},
+			)
 			dx_decl(&shader, 96, 0x00101012, vertex_id_register, 6)
 		}
 
 		if g.uses_instance_id {
-			append(&inputs, Dx_Signature_Element { name = "SV_InstanceID", system_value = 8, component_type = 1, register = instance_id_register, mask = 1, rw_mask = 1 })
+			append(
+				&inputs,
+				Dx_Signature_Element {
+					name = "SV_InstanceID",
+					system_value = 8,
+					component_type = 1,
+					register = instance_id_register,
+					mask = 1,
+					rw_mask = 1,
+				},
+			)
 			dx_decl(&shader, 96, 0x00101012, instance_id_register, 8)
 		}
 
-		append(&outputs, Dx_Signature_Element { name = "SV_Position", system_value = 1, component_type = 3, register = 0, mask = 0xf })
+		append(
+			&outputs,
+			Dx_Signature_Element {
+				name = "SV_Position",
+				system_value = 1,
+				component_type = 3,
+				register = 0,
+				mask = 0xf,
+			},
+		)
 		dx_decl(&shader, 103, 0x001020f2, 0, 1)
 
 		for vary, vary_idx in c.varyings {
@@ -1362,7 +1431,17 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 			dx_decl(&shader, 101, 0x00102002 | mask << 4, varying_base + u32(vary_idx))
 		}
 	} else {
-		append(&inputs, Dx_Signature_Element { name = "SV_Position", system_value = 1, component_type = 3, register = 0, mask = 0xf, rw_mask = g.uses_frag_coord ? 0xf : 0 })
+		append(
+			&inputs,
+			Dx_Signature_Element {
+				name = "SV_Position",
+				system_value = 1,
+				component_type = 3,
+				register = 0,
+				mask = 0xf,
+				rw_mask = g.uses_frag_coord ? 0xf : 0,
+			},
+		)
 
 		if g.uses_frag_coord {
 			dx_decl(&shader, 100 | 4 << 11, 0x001010f2, 0, 1)
@@ -1393,19 +1472,51 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 			case .Flat: interpolation = 1
 			}
 
-			dx_decl(&shader, 98 | interpolation << 11, 0x00101002 | mask << 4, varying_base + u32(vary_idx))
+			dx_decl(
+				&shader,
+				98 | interpolation << 11,
+				0x00101002 | mask << 4,
+				varying_base + u32(vary_idx),
+			)
 		}
 
 		if g.uses_front_facing {
-			append(&inputs, Dx_Signature_Element { name = "SV_IsFrontFace", system_value = 9, component_type = 1, register = front_facing_register, mask = 1, rw_mask = 1 })
+			append(
+				&inputs,
+				Dx_Signature_Element {
+					name = "SV_IsFrontFace",
+					system_value = 9,
+					component_type = 1,
+					register = front_facing_register,
+					mask = 1,
+					rw_mask = 1,
+				},
+			)
 			dx_decl(&shader, 99 | 1 << 11, 0x00101012, front_facing_register, 9)
 		}
 
-		append(&outputs, Dx_Signature_Element { name = "SV_Target", component_type = 3, register = 0, mask = 0xf })
+		append(
+			&outputs,
+			Dx_Signature_Element {
+				name = "SV_Target",
+				component_type = 3,
+				register = 0,
+				mask = 0xf,
+			},
+		)
 		dx_decl(&shader, 101, 0x001020f2, 0)
 
 		if g.uses_frag_depth {
-			append(&outputs, Dx_Signature_Element { name = "SV_Depth", component_type = 3, register = 0xffffffff, mask = 1, rw_mask = 0xe })
+			append(
+				&outputs,
+				Dx_Signature_Element {
+					name = "SV_Depth",
+					component_type = 3,
+					register = 0xffffffff,
+					mask = 1,
+					rw_mask = 0xe,
+				},
+			)
 			append(&shader, 101 | 2 << 24, 0x0000c001)
 		}
 	}
@@ -1424,8 +1535,8 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 
 	chunks := [5]Dxbc_Chunk {
 		{ "RDEF", emit_rdef(c, stage, g.constants_used, g.textures_used) },
-		{ "ISGN", dx_signature(g, inputs[:]) },
-		{ "OSGN", dx_signature(g, outputs[:]) },
+		{ "ISGN", dx_signature(inputs[:], c.allocator) },
+		{ "OSGN", dx_signature(outputs[:], c.allocator) },
 		{ "SHDR", slice.to_bytes(shader[:]) },
 		{},
 	}
@@ -1434,7 +1545,7 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		return dxbc_build_container(chunks[:4], c.allocator)
 	}
 
-	lines := make([dynamic]Spdb_Line, 0, len(g.code) / 4)
+	lines := make([dynamic]Spdb_Line, 0, len(g.code) / 4, c.allocator)
 	marker := 0
 	at := 0
 
@@ -1443,11 +1554,14 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 			marker += 1
 		}
 
-		append(&lines, Spdb_Line { u32(body_start + at) * 4, g.markers[marker].file, g.markers[marker].line })
+		append(
+			&lines,
+			Spdb_Line { u32(body_start + at) * 4, g.markers[marker].file, g.markers[marker].line },
+		)
 		at += int(g.code[at] >> 24 & 0x7f)
 	}
 
-	locals := make([dynamic]Spdb_Local, 0, len(g.locals))
+	locals := make([dynamic]Spdb_Local, 0, len(g.locals), c.allocator)
 
 	for l in g.locals {
 		end := l.end == -1 ? len(g.code) : l.end

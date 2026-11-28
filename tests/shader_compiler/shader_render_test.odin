@@ -2,6 +2,7 @@ package karl2d_shader_render_test
 
 import k2 "../.."
 import sc "../../shader_compiler"
+import "base:runtime"
 import "../../log"
 import "core:dynlib"
 import "core:fmt"
@@ -28,7 +29,10 @@ compare :: proc(dir_a: string, dir_b: string) {
 		}
 
 		a, a_err := os.read_entire_file_from_path(f.fullpath, context.allocator)
-		b, b_err := os.read_entire_file_from_path(fmt.tprintf("%s/%s", dir_b, f.name), context.allocator)
+		b, b_err := os.read_entire_file_from_path(
+			fmt.tprintf("%s/%s", dir_b, f.name),
+			context.allocator,
+		)
 
 		if a_err != nil || b_err != nil || len(a) != len(b) {
 			fmt.printfln("%-32s MISSING", f.name)
@@ -50,7 +54,12 @@ compare :: proc(dir_a: string, dir_b: string) {
 		}
 
 		worst = max(worst, max_diff)
-		fmt.printfln("%-32s max diff %3d, values off by more than 2: %d", f.name, max_diff, different)
+		fmt.printfln(
+			"%-32s max diff %3d, values off by more than 2: %d",
+			f.name,
+			max_diff,
+			different,
+		)
 	}
 
 	fmt.printfln("Worst difference: %d", worst)
@@ -68,14 +77,18 @@ check_errors :: proc() {
 	slice.sort_by(files, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
 	accepted := 0
 
-	for f in files {
-		source, source_err := os.read_entire_file_from_path(f.fullpath, context.allocator)
+	count := 0
 
-		if source_err != nil {
+	for f in files {
+		if !strings.has_suffix(f.name, "_vertex.glsl") {
 			continue
 		}
 
-		_, error, ok := sc.compile(source, f.name, sc.load_include_from_disk, {})
+		count += 1
+		fragment_path := strings.concatenate(
+			{ strings.trim_suffix(f.fullpath, "_vertex.glsl"), "_fragment.glsl" },
+		)
+		_, error, ok := sc.compile_from_files(f.fullpath, fragment_path)
 
 		if ok {
 			fmt.printfln("%-44s WAS ACCEPTED", f.name)
@@ -85,14 +98,14 @@ check_errors :: proc() {
 		}
 	}
 
-	fmt.printfln("%d error shaders, %d wrongly accepted", len(files), accepted)
+	fmt.printfln("%d error shaders, %d wrongly accepted", count, accepted)
 
 	if accepted > 0 {
 		os.exit(1)
 	}
 }
 
-capture :: proc(capture_path: string, shader_path: string) {
+capture :: proc(capture_path: string, vertex_path: string, fragment_path: string) {
 	library, library_ok := dynlib.load_library("C:/Program Files/RenderDoc/renderdoc.dll")
 
 	if !library_ok {
@@ -127,7 +140,11 @@ capture :: proc(capture_path: string, shader_path: string) {
 	}
 
 	tex := k2.load_texture_from_bytes_raw(texels[:], 4, 4, .RGBA_8_Norm)
-	compiled, compiled_ok := k2.compile_shader_from_file(shader_path, context.temp_allocator)
+	compiled, compiled_ok := k2.compile_shader_from_files(
+		vertex_path,
+		fragment_path,
+		context.temp_allocator,
+	)
 
 	if !compiled_ok {
 		fmt.eprintln("Cannot compile the shader")
@@ -162,8 +179,8 @@ capture :: proc(capture_path: string, shader_path: string) {
 }
 
 run_on_device :: proc() {
-	load_include :: proc(filename: string) -> ([]u8, bool) {
-		return k2.read_entire_file(fmt.tprintf("shaders/%s", filename), context.allocator)
+	load_include :: proc(filename: string, allocator: runtime.Allocator) -> ([]u8, bool) {
+		return k2.read_entire_file(fmt.tprintf("shaders/%s", filename), allocator)
 	}
 
 	files := #load_directory("shaders")
@@ -181,25 +198,48 @@ run_on_device :: proc() {
 	}
 
 	tex := k2.load_texture_from_bytes_raw(texels[:], 8, 8, .RGBA_8_Norm)
-	k2.set_texture_sampler(tex, k2.Texture_Sampler { scale_up_filter = .Point, scale_down_filter = .Point })
+	k2.set_texture_sampler(
+		tex,
+		k2.Texture_Sampler { scale_up_filter = .Point, scale_down_filter = .Point },
+	)
 	failures := 0
 	count := 0
 
 	for f in files {
-		if !strings.has_suffix(f.name, ".glsl") {
+		if !strings.has_suffix(f.name, "_vertex.glsl") {
 			continue
 		}
 
-		if strings.has_suffix(f.name, ".inc.glsl") {
-			continue
+		fragment_name := strings.concatenate(
+			{ strings.trim_suffix(f.name, "_vertex.glsl"), "_fragment.glsl" },
+			context.temp_allocator,
+		)
+		fragment_source: []u8
+
+		for other in files {
+			if other.name == fragment_name {
+				fragment_source = other.data
+			}
 		}
 
 		k2.update()
 		width := k2.get_screen_width()
 		height := k2.get_screen_height()
 		pixels := make([]u8, width * height * 4, context.temp_allocator)
+
+		image := k2.Image {
+			pixels = slice.reinterpret([]k2.Color, pixels),
+			width = width,
+			height = height,
+		}
+
 		count += 1
-		compiled, compiled_ok := k2.compile_shader_from_bytes(f.data, context.temp_allocator, load_include)
+		compiled, compiled_ok := k2.compile_shader_from_bytes(
+			f.data,
+			fragment_source,
+			context.temp_allocator,
+			load_include,
+		)
 		shd, shd_ok := k2.load_shader(compiled)
 
 		if !compiled_ok || !shd_ok {
@@ -220,7 +260,7 @@ run_on_device :: proc() {
 		}
 
 		k2.draw_texture_ex(tex, { 0, 0, 8, 8 }, { 0, 0, SIZE, SIZE }, {}, 0)
-		read_ok := k2.read_backbuffer(pixels)
+		read_ok := k2.read_backbuffer(image)
 		k2.present()
 		k2.set_shader(nil)
 		k2.destroy_shader(shd)
@@ -241,18 +281,35 @@ run_on_device :: proc() {
 		middle := (SIZE / 2 * width + SIZE / 2) * 4
 
 		if !strings.has_prefix(f.name, "check_") {
-			log.infof("SHADERTEST %s rendered, read %v, middle pixel %v", f.name, read_ok, pixels[middle:middle + 4])
+			log.infof(
+				"SHADERTEST %s rendered, read %v, middle pixel %v",
+				f.name,
+				read_ok,
+				pixels[middle:middle + 4],
+			)
 		} else if bad == 0 && read_ok {
 			log.infof("SHADERTEST %s ok", f.name)
 		} else {
-			log.errorf("SHADERTEST %s %d PIXELS FAILED in cells %v, read %v", f.name, bad, bad_cells, read_ok)
+			log.errorf(
+				"SHADERTEST %s %d PIXELS FAILED in cells %v, read %v",
+				f.name,
+				bad,
+				bad_cells,
+				read_ok,
+			)
 			failures += 1
 		}
 
 		free_all(context.temp_allocator)
 	}
 
-	log.infof("SHADERTEST DONE %d shaders, %d failures, screen %dx%d", count, failures, k2.get_screen_width(), k2.get_screen_height())
+	log.infof(
+		"SHADERTEST DONE %d shaders, %d failures, screen %dx%d",
+		count,
+		failures,
+		k2.get_screen_width(),
+		k2.get_screen_height(),
+	)
 
 	for k2.update() {
 		k2.clear(failures == 0 ? k2.GREEN : k2.RED)
@@ -268,8 +325,8 @@ main :: proc() {
 		return
 	}
 
-	if len(os.args) == 4 && os.args[1] == "capture" {
-		capture(os.args[2], os.args[3])
+	if len(os.args) == 5 && os.args[1] == "capture" {
+		capture(os.args[2], os.args[3], os.args[4])
 		return
 	}
 
@@ -300,7 +357,12 @@ main :: proc() {
 	}
 
 	slice.sort_by(files, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
-	k2.init(SIZE, SIZE, "Shader render test", { disable_auto_scale_hint = true, disable_vsync = true })
+	k2.init(
+		SIZE,
+		SIZE,
+		"Shader render test",
+		{ disable_auto_scale_hint = true, disable_vsync = true },
+	)
 	texels: [8 * 8 * 4]u8
 
 	for y in 0..<8 {
@@ -314,23 +376,37 @@ main :: proc() {
 	}
 
 	tex := k2.load_texture_from_bytes_raw(texels[:], 8, 8, .RGBA_8_Norm)
-	k2.set_texture_sampler(tex, k2.Texture_Sampler { scale_up_filter = .Point, scale_down_filter = .Point })
+	k2.set_texture_sampler(
+		tex,
+		k2.Texture_Sampler { scale_up_filter = .Point, scale_down_filter = .Point },
+	)
 	pixels := make([]u8, SIZE * SIZE * 4)
+
+	image := k2.Image {
+		pixels = slice.reinterpret([]k2.Color, pixels),
+		width = SIZE,
+		height = SIZE,
+	}
+
 	failures := 0
 	count := 0
 
 	for f in files {
-		if !strings.has_suffix(f.name, ".glsl") {
-			continue
-		}
-
-		if strings.has_suffix(f.name, ".inc.glsl") {
+		if !strings.has_suffix(f.name, "_vertex.glsl") {
 			continue
 		}
 
 		k2.update()
 		count += 1
-		compiled, compiled_ok := k2.compile_shader_from_file(f.fullpath, context.temp_allocator)
+		fragment_path := strings.concatenate(
+			{ strings.trim_suffix(f.fullpath, "_vertex.glsl"), "_fragment.glsl" },
+			context.temp_allocator,
+		)
+		compiled, compiled_ok := k2.compile_shader_from_files(
+			f.fullpath,
+			fragment_path,
+			context.temp_allocator,
+		)
 		shd, shd_ok := k2.load_shader(compiled)
 
 		if !compiled_ok || !shd_ok {
@@ -352,7 +428,7 @@ main :: proc() {
 
 		k2.draw_texture_ex(tex, { 0, 0, 8, 8 }, { 0, 0, SIZE, SIZE }, {}, 0)
 
-		if !k2.read_backbuffer(pixels) {
+		if !k2.read_backbuffer(image) {
 			fmt.eprintln("Cannot read the backbuffer")
 			os.exit(1)
 		}
@@ -360,7 +436,7 @@ main :: proc() {
 		k2.present()
 		k2.set_shader(nil)
 		k2.destroy_shader(shd)
-		name := strings.trim_suffix(f.name, ".glsl")
+		name := strings.trim_suffix(f.name, "_vertex.glsl")
 
 		if os.write_entire_file(fmt.tprintf("%s/%s.rgba", out_dir, name), pixels) != nil {
 			fmt.eprintfln("Cannot write to %s", out_dir)

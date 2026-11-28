@@ -22,7 +22,6 @@ main :: proc() {
 		"custom_frame_update",
 		"events",
 		"premultiplied_alpha",
-		"raylib_ports",
 		"scaling_auto_window_resize",
 		"scraps",
 	}
@@ -30,7 +29,6 @@ main :: proc() {
 	// These examples are only for web -- Running a pure "check" on them will fail
 	no_check_list := [?]string {
 		"minimal_hello_world_web",
-		"raylib_ports",
 		"scraps",
 	}
 

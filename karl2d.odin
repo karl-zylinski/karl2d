@@ -191,7 +191,7 @@ init :: proc(
 	) 
 	s.shape_drawing_texture = shape_drawing_texture
 
-	default_shader_compiled := compile_shader_from_bytes(#load("default_shaders/default_shader.glsl"), frame_allocator)
+	default_shader_compiled := compile_shader_from_bytes(DEFAULT_VERTEX_SHADER, DEFAULT_FRAGMENT_SHADER, frame_allocator)
 	
 	s.default_shader = load_shader(default_shader_compiled)
 	s.current_shader = s.default_shader
@@ -932,6 +932,48 @@ draw_current_batch :: proc() {
 	s.draw_call_changes = DRAW_CALL_CHANGE_ALL
 	s.vertex_buffer_cpu_used = 0
 	free_all(s.batch_allocator)
+}
+
+// Read the backbuffer (take a screenshot) of the game. The Image needs to be the same size as the
+// backbuffer,
+read_backbuffer :: proc(image: Image) -> bool {
+	width := get_screen_width()
+	height := get_screen_height()
+
+	if image.width != width {
+		log.errorf(
+			"Failed reading backbuffer: The image is %v x %v, but the backbuffer is %v x %v",
+			image.width,
+			image.height,
+			width,
+			height,
+		)
+		return false
+	}
+
+	if image.height != height {
+		log.errorf(
+			"Failed reading backbuffer: The image is %v x %v, but the backbuffer is %v x %v",
+			image.width,
+			image.height,
+			width,
+			height,
+		)
+		return false
+	}
+
+	if len(image.pixels) != width * height {
+		log.errorf(
+			"Failed reading backbuffer: The image is %v x %v, but it has %v pixels",
+			image.width,
+			image.height,
+			len(image.pixels),
+		)
+		return false
+	}
+
+	draw_current_batch()
+	return s.rb.read_backbuffer(s.rb_state, slice.reinterpret([]u8, image.pixels))
 }
 
 //-------//
@@ -6380,23 +6422,54 @@ is_cursor_hidden :: proc() -> bool {
 // SHADERS //
 //---------//
 
-compile_shader_from_file :: proc(
-	filename: string,
+// Compile a shader so that you can later load it using `load_shader`. See `karl2d/default_shaders`
+// for examples of how the vertex and fragment files can look. If you pass empty string then the
+// default file is used. I.e. if `vertex_filename` is `""` then
+// `karl2d/default_shaders/default_shader_vertex.glsl` is used.
+//
+// The returned `Compiled_Shader` will contain data allocated using `allocator`.
+compile_shader_from_files :: proc(
+	vertex_filename: string,
+	fragment_filename: string,
 	allocator := context.allocator,
-) -> (sc.Compiled_Shader, bool) #optional_ok {
-	load_include :: proc(filename: string) -> ([]u8, bool) {
-		return read_entire_file(filename, context.allocator)
+) -> (Compiled_Shader, bool) #optional_ok {
+	load_include :: proc(filename: string, allocator: runtime.Allocator) -> ([]u8, bool) {
+		return read_entire_file(filename, allocator)
 	}
 
-	source, source_ok := read_entire_file(filename, frame_allocator)
+	vertex_source: []u8 = DEFAULT_VERTEX_SHADER
+	vertex_name := "default_shader_vertex.glsl"
 
-	if !source_ok {
-		return nil, false
+	if vertex_filename != "" {
+		vertex_ok: bool
+		vertex_source, vertex_ok = read_entire_file(vertex_filename, frame_allocator)
+
+		if !vertex_ok {
+			return nil, false
+		}
+
+		vertex_name = vertex_filename
+	}
+
+	fragment_source: []u8 = DEFAULT_FRAGMENT_SHADER
+	fragment_name := "default_shader_fragment.glsl"
+
+	if fragment_filename != "" {
+		fragment_ok: bool
+		fragment_source, fragment_ok = read_entire_file(fragment_filename, frame_allocator)
+
+		if !fragment_ok {
+			return nil, false
+		}
+
+		fragment_name = fragment_filename
 	}
 
 	compiled, error, ok := sc.compile(
-		source,
-		filename,
+		vertex_source,
+		fragment_source,
+		vertex_name,
+		fragment_name,
 		load_include,
 		{ targets = { s.rb.shader_format } },
 		allocator,
@@ -6411,13 +6484,27 @@ compile_shader_from_file :: proc(
 	return compiled, ok
 }
 
+Compile_Shader_From_Bytes_Find_Include :: #type proc(
+	filename: string,
+	allocator: runtime.Allocator,
+) -> (data: []u8, ok: bool)
+
+// Like `compile_shader_from_files` but takes byte arrays of already loaded shader source. To use
+// a default source file, you can pass `k2.DEFAULT_VERTEX_SHADER` or `k2.DEFAULT_FRAGMENT_SHADER`.
+// 
+// The GLSL files can use `#include "filename.glsl"` to load more files. However, the compiler
+// doesn't know where to look when you pass byte arrays instead of filenames. For that reason
+// `load_include` is a procedure that will be called whenever an include needs to be loaded so that
+// you can supply the data for it.
 compile_shader_from_bytes :: proc(
-	bytes: []u8,
+	vertex_source: []u8,
+	fragment_source: []u8,
 	allocator := context.allocator,
-	load_include: sc.Load_Include_Proc = nil,
-) -> (sc.Compiled_Shader, bool) #optional_ok {
+	load_include: Compile_Shader_From_Bytes_Find_Include = nil,
+) -> (Compiled_Shader, bool) #optional_ok {
 	compiled, error, ok := sc.compile_from_bytes(
-		bytes,
+		vertex_source,
+		fragment_source,
 		{ targets = { s.rb.shader_format } },
 		allocator,
 		frame_allocator,
@@ -6432,23 +6519,25 @@ compile_shader_from_bytes :: proc(
 	return compiled, ok
 }
 
-// Load a shader from a shader compiled using `compile_shader_from_file` or
+// Load a shader from a shader compiled using `compile_shader_from_files` or
 // `compile_shader_from_bytes`. You can also directly use the `karl2d/shader_compiler` package to
-// compile shaders, that package can be run as a separate program in order to compile shaders ahead
-// of running the game.
+// compile shaders. That package can be run as a separate program in order to compile shaders ahead
+// of running the game, i.e:
+// `odin run karl2d/shader_compiler -- vertex.glsl fragment.glsl -out:my_shader.k2shader`. You can
+// later load it and pass it to this procedure. If you load it from disk you'll get a `[]u8` type,
+// just cast it to `k2.Compiler_Shader` type before passing it to this procedure.
 //
-// All shaders are written in "almost GLSL". See `karl2d/default_shader.glsl` for an example of the
-// format. It's just GLSL with both vertex and fragment shader dumped into one file, plus support
-// for importing files using `#include`.
+// All shaders are written in GLSL. See `default_shaders` folder for an example of the format. The
+// format is close to GLSL version 330, with some features removed (the ones not used by Karl2D).
 //
-// `layout_formats` can in many cases be left default initialized. It is used to specify the format
+// `input_formats` can in many cases be left default initialized. It is used to specify the format
 // of the vertex shader inputs. By formats this means the format that you pass on the CPU side.
 //
 // The second return value is `true` if the shader was loaded correctly. It's optional to handle
 // this error, it will also be logged. In case of failure, the returned `Shader` will still be
 // possible to use, but setting it does nothing: drawing carries on with the shader already set.
 load_shader :: proc(
-	compiled_shader: sc.Compiled_Shader,
+	compiled_shader: Compiled_Shader,
 	input_formats: []Shader_Input_Format = {},
 ) -> (Shader, bool) #optional_ok {
 	if len(compiled_shader) == 0 {
@@ -6456,14 +6545,14 @@ load_shader :: proc(
 		return {}, false
 	}
 
-	compiled, compiled_ok := sc.compiled_shader_view(compiled_shader)
+	csi, csi_ok := sc.compiled_shader_info(compiled_shader)
 
-	if !compiled_ok {
+	if !csi_ok {
 		log.error("Failed loading shader: Not a compiled shader, or it comes from another version of the shader compiler.")
 		return {}, false
 	}
 
-	if s.rb.shader_format not_in compiled.targets {
+	if s.rb.shader_format not_in csi.targets {
 		log.errorf("Failed loading shader: It was not compiled for %v, which the current render backend needs.", s.rb.shader_format)
 		return {}, false
 	}
@@ -6471,8 +6560,8 @@ load_shader :: proc(
 	for f in input_formats {
 		found := false
 
-		for input_idx in 0..<compiled.num_inputs {
-			if sc.compiled_shader_input(compiled, input_idx).name == f.name {
+		for input_idx in 0..<csi.num_inputs {
+			if sc.compiled_shader_input(csi, input_idx).name == f.name {
 				found = true
 				break
 			}
@@ -6484,10 +6573,10 @@ load_shader :: proc(
 		}
 	}
 
-	inputs := make([]Shader_Input, compiled.num_inputs, s.allocator)
+	inputs := make([]Shader_Input, csi.num_inputs, s.allocator)
 
 	for &input, input_idx in inputs {
-		compiled_input := sc.compiled_shader_input(compiled, input_idx)
+		compiled_input := sc.compiled_shader_input(csi, input_idx)
 		type := Shader_Input_Type(compiled_input.type)
 		format := get_shader_input_format(compiled_input.name, type)
 
@@ -6505,7 +6594,7 @@ load_shader :: proc(
 		}
 	}
 
-	handle, shader_ok := s.rb.load_shader(s.rb_state, compiled, inputs)
+	handle, shader_ok := s.rb.load_shader(s.rb_state, csi, inputs)
 
 	if !shader_ok {
 		for i in inputs {
@@ -6518,17 +6607,17 @@ load_shader :: proc(
 
 	shd := Shader {
 		handle = handle,
-		constants_data = make([]u8, compiled.constants_size, s.allocator),
-		constants = make([]Shader_Constant_Location, compiled.num_constants, s.allocator),
+		constants_data = make([]u8, csi.constants_size, s.allocator),
+		constants = make([]Shader_Constant_Location, csi.num_constants, s.allocator),
 		constant_lookup = make(map[string]Shader_Constant_Location, s.allocator),
 		inputs = inputs,
 		input_overrides = make([]Shader_Input_Value_Override, len(inputs), s.allocator),
-		texture_bindpoints = make([]Texture, compiled.num_textures, s.allocator),
+		texture_bindpoints = make([]Texture, csi.num_textures, s.allocator),
 		texture_lookup = make(map[string]int, s.allocator),
 	}
 
-	for cidx in 0..<compiled.num_constants {
-		constant := sc.compiled_shader_constant(compiled, cidx)
+	for cidx in 0..<csi.num_constants {
+		constant := sc.compiled_shader_constant(csi, cidx)
 
 		loc := Shader_Constant_Location {
 			offset = constant.offset,
@@ -6549,8 +6638,8 @@ load_shader :: proc(
 		}
 	}
 
-	for tbp_idx in 0..<compiled.num_textures {
-		name := sc.compiled_shader_texture(compiled, tbp_idx).name
+	for tbp_idx in 0..<csi.num_textures {
+		name := sc.compiled_shader_texture(csi, tbp_idx).name
 		shd.texture_lookup[strings.clone(name, s.allocator)] = tbp_idx
 
 		if name == "tex" {
@@ -6581,11 +6670,6 @@ load_shader :: proc(
 Shader_Input_Format :: struct {
 	name: string,
 	format: Pixel_Format,
-}
-
-read_backbuffer :: proc(pixels: []u8) -> bool {
-	draw_current_batch()
-	return s.rb.read_backbuffer(s.rb_state, pixels)
 }
 
 // Destroy a shader previously loaded using `load_shader`
@@ -7449,6 +7533,8 @@ DEPTH_RANGE_DEFAULT_MAX :: 1
 
 Shader_Handle :: distinct Handle
 
+Compiled_Shader :: sc.Compiled_Shader
+
 SHADER_NONE :: Shader_Handle {}
 
 Shader_Constant_Location :: struct {
@@ -7594,6 +7680,8 @@ Render_Backend_Texture :: distinct Handle
 Render_Target_Handle :: distinct Handle
 Font :: distinct int
 DEFAULT_FONT_DATA :: #load("default_fonts/roboto.ttf")
+DEFAULT_VERTEX_SHADER :: #load("default_shaders/default_shader_vertex.glsl")
+DEFAULT_FRAGMENT_SHADER :: #load("default_shaders/default_shader_fragment.glsl")
 
 // The cursors an operating system provides out of the box. Use with `set_cursor`.
 //

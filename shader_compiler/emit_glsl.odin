@@ -1,3 +1,4 @@
+#+vet explicit-allocators
 package karl2d_shader_compiler
 
 import "core:math"
@@ -224,7 +225,10 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 		}
 
 	case .Binary:
-		if ex.op == .Percent && c.types[ex.type].scalar == .Int && expr_is_pure(c, ex.a) && expr_is_pure(c, ex.b) {
+		if ex.op == .Percent &&
+		   c.types[ex.type].scalar == .Int &&
+		   expr_is_pure(c, ex.a) &&
+		   expr_is_pure(c, ex.b) {
 			glsl_w(g, "(")
 			glsl_expr(g, ex.a, false)
 			glsl_w(g, " - (")
@@ -356,7 +360,12 @@ glsl_body :: proc(g: ^Glsl_Emitter, s: Stmt_Index) {
 
 	if g.frag_coord_prologue {
 		g.frag_coord_prologue = false
-		glsl_w(g, "\tkarl2d_frag_coord = vec4(gl_FragCoord.x, gl_FragCoord.y * " + FRAG_COORD_FLIP_NAME + ".x + " + FRAG_COORD_FLIP_NAME + ".y, gl_FragCoord.zw);")
+		glsl_w(
+			g,
+			"\tkarl2d_frag_coord = vec4(gl_FragCoord.x, gl_FragCoord.y * " +
+			FRAG_COORD_FLIP_NAME + ".x + " + FRAG_COORD_FLIP_NAME +
+			".y, gl_FragCoord.zw);",
+		)
 		glsl_nl(g)
 	}
 
@@ -583,6 +592,11 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 		}
 
 		ty := c.types[d.index]
+
+		if ty.stage != .Shared && ty.stage != stage {
+			continue
+		}
+
 		glsl_w(&g, "struct ")
 		glsl_w(&g, ty.name)
 		glsl_w(&g, " {")
@@ -717,7 +731,9 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 			}
 
 			glsl_sync_line(&g, f.file, f.line)
-			g.frag_coord_prologue = c.uses_frag_coord_flip && stage == .Fragment && Func_Index(d.index) == c.main_funcs[stage]
+			g.frag_coord_prologue = c.uses_frag_coord_flip && stage == .Fragment && Func_Index(
+				d.index,
+			) == c.main_funcs[stage]
 			glsl_signature(&g, f)
 			glsl_body(&g, f.body)
 			glsl_nl(&g)

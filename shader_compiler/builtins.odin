@@ -1,3 +1,5 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 Builtin :: enum u8 {
@@ -155,7 +157,14 @@ unify_builtin_args :: proc(
 		ty := c.types[at]
 
 		if !type_is_scalar_or_vector(c, at) || ty.scalar == .Bool {
-			compile_error(c, tok.file, tok.line, "'%s' cannot take a '%s'", tok.text, type_name(c, at))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"'%s' cannot take a '%s'",
+				tok.text,
+				type_name(c, at),
+			)
 			return T_NONE
 		}
 
@@ -171,7 +180,13 @@ unify_builtin_args :: proc(
 		ty := c.types[at]
 
 		if int(ty.size) != size && !(ty.size == 1 && a_idx in scalar_ok) {
-			compile_error(c, tok.file, tok.line, "The arguments of '%s' have different sizes", tok.text)
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"The arguments of '%s' have different sizes",
+				tok.text,
+			)
 			return T_NONE
 		}
 
@@ -191,7 +206,8 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		max_args = 2
 
 	case .Pow, .Mod, .Min, .Max, .Step, .Distance, .Dot, .Cross, .Reflect, .Matrix_Comp_Mult,
-	     .Less_Than, .Less_Than_Equal, .Greater_Than, .Greater_Than_Equal, .Equal, .Not_Equal, .Texture_Size:
+	     .Less_Than, .Less_Than_Equal, .Greater_Than, .Greater_Than_Equal, .Equal, .Not_Equal,
+	     .Texture_Size:
 		min_args = 2
 		max_args = 2
 
@@ -209,16 +225,24 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 	}
 
 	if count < min_args || count > max_args {
-		compile_error(c, tok.file, tok.line, "'%s' takes %d arguments but got %d", tok.text, min_args, count)
+		compile_error(
+			c,
+			tok.file,
+			tok.line,
+			"'%s' takes %d arguments but got %d",
+			tok.text,
+			min_args,
+			count,
+		)
 		return T_NONE
 	}
 
 	switch b {
 	case .None:
 
-	case .Radians, .Degrees, .Sin, .Cos, .Tan, .Asin, .Acos, .Atan, .Sinh, .Cosh, .Tanh, .Pow, .Exp, .Log,
-	     .Exp2, .Log2, .Sqrt, .Inversesqrt, .Floor, .Trunc, .Round, .Ceil, .Fract, .Normalize, .Reflect,
-	     .DFdx, .DFdy, .Fwidth:
+	case .Radians, .Degrees, .Sin, .Cos, .Tan, .Asin, .Acos, .Atan, .Sinh, .Cosh, .Tanh, .Pow, .Exp,
+	     .Log, .Exp2, .Log2, .Sqrt, .Inversesqrt, .Floor, .Trunc, .Round, .Ceil, .Fract, .Normalize,
+	     .Reflect, .DFdx, .DFdy, .Fwidth:
 		return unify_builtin_args(c, args, true, {}, tok)
 
 	case .Length, .Distance, .Dot:
@@ -229,7 +253,14 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		t := unify_builtin_args(c, args, false, {}, tok)
 
 		if c.types[t].scalar == .Uint {
-			compile_error(c, tok.file, tok.line, "'%s' cannot take a '%s'", tok.text, type_name(c, t))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"'%s' cannot take a '%s'",
+				tok.text,
+				type_name(c, t),
+			)
 			return T_NONE
 		}
 
@@ -266,7 +297,12 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 			}
 
 			if selector.size != c.types[t].size {
-				compile_error(c, tok.file, tok.line, "The selector of 'mix' must have the same size as the values")
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"The selector of 'mix' must have the same size as the values",
+				)
 				return T_NONE
 			}
 
@@ -286,7 +322,12 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		}
 
 		if c.types[c.exprs[args[0]].type].size != c.types[c.exprs[args[1]].type].size {
-			compile_error(c, tok.file, tok.line, "The edges of 'smoothstep' must have the same size")
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"The edges of 'smoothstep' must have the same size",
+			)
 			return T_NONE
 		}
 
@@ -320,12 +361,25 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		t := c.exprs[args[0]].type
 
 		if c.types[t].kind != .Matrix {
-			compile_error(c, tok.file, tok.line, "'%s' needs a matrix but got '%s'", tok.text, type_name(c, t))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"'%s' needs a matrix but got '%s'",
+				tok.text,
+				type_name(c, t),
+			)
 			return T_NONE
 		}
 
 		if count == 2 && c.exprs[args[1]].type != t {
-			compile_error(c, tok.file, tok.line, "'%s' needs two matrices of the same size", tok.text)
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"'%s' needs two matrices of the same size",
+				tok.text,
+			)
 			return T_NONE
 		}
 
@@ -346,7 +400,15 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 
 		if c.types[ta].scalar == .Bool {
 			if ta != tb || (b != .Equal && b != .Not_Equal) {
-				compile_error(c, tok.file, tok.line, "'%s' cannot take '%s' and '%s'", tok.text, type_name(c, ta), type_name(c, tb))
+				compile_error(
+					c,
+					tok.file,
+					tok.line,
+					"'%s' cannot take '%s' and '%s'",
+					tok.text,
+					type_name(c, ta),
+					type_name(c, tb),
+				)
 				return T_NONE
 			}
 
@@ -365,7 +427,14 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		t := c.exprs[args[0]].type
 
 		if c.types[t].kind != .Vector || c.types[t].scalar != .Bool {
-			compile_error(c, tok.file, tok.line, "'%s' needs a bvec but got '%s'", tok.text, type_name(c, t))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"'%s' needs a bvec but got '%s'",
+				tok.text,
+				type_name(c, t),
+			)
 			return T_NONE
 		}
 
@@ -377,7 +446,13 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 
 	case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size:
 		if c.exprs[args[0]].type != T_SAMPLER_2D {
-			compile_error(c, tok.file, tok.line, "The first argument of '%s' must be a sampler2D", tok.text)
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"The first argument of '%s' must be a sampler2D",
+				tok.text,
+			)
 			return T_NONE
 		}
 
@@ -401,10 +476,18 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		}
 
 		if count == 3 {
-			args[2] = convert_to(c, args[2], T_FLOAT, b == .Texture ? "the mip bias" : "the mip level")
+			args[2] = convert_to(
+				c,
+				args[2],
+				T_FLOAT,
+				b == .Texture ? "the mip bias" : "the mip level",
+			)
 
 			if b == .Texture {
-				mark_fragment_only(c, Token { file = tok.file, line = tok.line, text = "texture with a mip bias" })
+				mark_fragment_only(
+					c,
+					Token { file = tok.file, line = tok.line, text = "texture with a mip bias" },
+				)
 			}
 		}
 

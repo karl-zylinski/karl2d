@@ -240,6 +240,10 @@ set_window_icon :: proc(image: Image) -> bool
 // `VERTEX_BUFFER_MAX / shader.vertex_size`. Running out of room flushes the batch automatically.
 draw_current_batch :: proc()
 
+// Read the backbuffer (take a screenshot) of the game. The Image needs to be the same size as the
+// backbuffer,
+read_backbuffer :: proc(image: Image) -> bool
+
 //-------//
 // INPUT //
 //-------//
@@ -1290,34 +1294,57 @@ is_cursor_hidden :: proc() -> bool
 //---------//
 // SHADERS //
 //---------//
-compile_shader_from_file :: proc(
+
+// Compile a shader so that you can later load it using `load_shader`. See `karl2d/default_shaders`
+// for examples of how the vertex and fragment files can look. If you pass empty string then the
+// default file is used. I.e. if `vertex_filename` is `""` then
+// `karl2d/default_shaders/default_shader_vertex.glsl` is used.
+//
+// The returned `Compiled_Shader` will contain data allocated using `allocator`.
+compile_shader_from_files :: proc(
+	vertex_filename: string,
+	fragment_filename: string,
+	allocator := context.allocator,
+) -> (Compiled_Shader, bool) #optional_ok
+
+Compile_Shader_From_Bytes_Find_Include :: #type proc(
 	filename: string,
-	allocator := context.allocator,
-) -> (sc.Compiled_Shader, bool) #optional_ok
+	allocator: runtime.Allocator,
+) -> (data: []u8, ok: bool)
 
+// Like `compile_shader_from_files` but takes byte arrays of already loaded shader source. To use
+// a default source file, you can pass `k2.DEFAULT_VERTEX_SHADER` or `k2.DEFAULT_FRAGMENT_SHADER`.
+// 
+// The GLSL files can use `#include "filename.glsl"` to load more files. However, the compiler
+// doesn't know where to look when you pass byte arrays instead of filenames. For that reason
+// `load_include` is a procedure that will be called whenever an include needs to be loaded so that
+// you can supply the data for it.
 compile_shader_from_bytes :: proc(
-	bytes: []u8,
+	vertex_source: []u8,
+	fragment_source: []u8,
 	allocator := context.allocator,
-	load_include: sc.Load_Include_Proc = nil,
-) -> (sc.Compiled_Shader, bool) #optional_ok
+	load_include: Compile_Shader_From_Bytes_Find_Include = nil,
+) -> (Compiled_Shader, bool) #optional_ok
 
-// Load a shader from a shader compiled using `compile_shader_from_file` or
+// Load a shader from a shader compiled using `compile_shader_from_files` or
 // `compile_shader_from_bytes`. You can also directly use the `karl2d/shader_compiler` package to
-// compile shaders, that package can be run as a separate program in order to compile shaders ahead
-// of running the game.
+// compile shaders. That package can be run as a separate program in order to compile shaders ahead
+// of running the game, i.e:
+// `odin run karl2d/shader_compiler -- vertex.glsl fragment.glsl -out:my_shader.k2shader`. You can
+// later load it and pass it to this procedure. If you load it from disk you'll get a `[]u8` type,
+// just cast it to `k2.Compiler_Shader` type before passing it to this procedure.
 //
-// All shaders are written in "almost GLSL". See `karl2d/default_shader.glsl` for an example of the
-// format. It's just GLSL with both vertex and fragment shader dumped into one file, plus support
-// for importing files using `#include`.
+// All shaders are written in GLSL. See `default_shaders` folder for an example of the format. The
+// format is close to GLSL version 330, with some features removed (the ones not used by Karl2D).
 //
-// `layout_formats` can in many cases be left default initialized. It is used to specify the format
+// `input_formats` can in many cases be left default initialized. It is used to specify the format
 // of the vertex shader inputs. By formats this means the format that you pass on the CPU side.
 //
 // The second return value is `true` if the shader was loaded correctly. It's optional to handle
 // this error, it will also be logged. In case of failure, the returned `Shader` will still be
 // possible to use, but setting it does nothing: drawing carries on with the shader already set.
 load_shader :: proc(
-	compiled_shader: sc.Compiled_Shader,
+	compiled_shader: Compiled_Shader,
 	input_formats: []Shader_Input_Format = {},
 ) -> (Shader, bool) #optional_ok
 
@@ -1325,8 +1352,6 @@ Shader_Input_Format :: struct {
 	name: string,
 	format: Pixel_Format,
 }
-
-read_backbuffer :: proc(pixels: []u8) -> bool
 
 // Destroy a shader previously loaded using `load_shader`
 destroy_shader :: proc(shader: Shader)
@@ -1795,6 +1820,8 @@ DEPTH_RANGE_DEFAULT_MAX :: 1
 
 Shader_Handle :: distinct Handle
 
+Compiled_Shader :: sc.Compiled_Shader
+
 SHADER_NONE :: Shader_Handle {}
 
 Shader_Constant_Location :: struct {
@@ -1940,6 +1967,8 @@ Render_Backend_Texture :: distinct Handle
 Render_Target_Handle :: distinct Handle
 Font :: distinct int
 DEFAULT_FONT_DATA :: #load("default_fonts/roboto.ttf")
+DEFAULT_VERTEX_SHADER :: #load("default_shaders/default_shader_vertex.glsl")
+DEFAULT_FRAGMENT_SHADER :: #load("default_shaders/default_shader_fragment.glsl")
 
 // The cursors an operating system provides out of the box. Use with `set_cursor`.
 //

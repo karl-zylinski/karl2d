@@ -1,3 +1,5 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 rdef_string :: proc(buf: ^[dynamic]u8, str: string) -> u32 {
@@ -70,7 +72,12 @@ rdef_type :: proc(c: ^Compiler, buf: ^[dynamic]u8, t: Type_Index) -> u32 {
 	return offset
 }
 
-emit_rdef :: proc(c: ^Compiler, stage: Stage, constants_used: bool, textures_used: bit_set[0..<32]) -> []u8 {
+emit_rdef :: proc(
+	c: ^Compiler,
+	stage: Stage,
+	constants_used: bool,
+	textures_used: bit_set[0..<32],
+) -> []u8 {
 	buf := make([dynamic]u8, 0, 512, c.allocator)
 	resize(&buf, 28)
 	binding_count := constants_used ? 1 : 0

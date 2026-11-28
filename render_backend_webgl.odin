@@ -19,8 +19,6 @@ RENDER_BACKEND_WEBGL :: Render_Backend_Interface {
 	set_vsync = webgl_set_vsync,
 	draw = webgl_draw,
 	resize_swapchain = webgl_resize_swapchain,
-	get_swapchain_width = webgl_get_swapchain_width,
-	get_swapchain_height = webgl_get_swapchain_height,
 	create_texture = webgl_create_texture,
 	load_texture = webgl_load_texture,
 	update_texture = webgl_update_texture,
@@ -342,14 +340,6 @@ webgl_resize_swapchain :: proc(s: ^WebGL_State, w, h: int) {
 	s.width = w
 	s.height = h
 	gl.Viewport(0, 0, i32(w), i32(h))
-}
-
-webgl_get_swapchain_width :: proc(s: ^WebGL_State) -> int {
-	return s.width
-}
-
-webgl_get_swapchain_height :: proc(s: ^WebGL_State) -> int {
-	return s.height
 }
 
 // WebGL hands out errors through a queue instead of return values, and nothing else in this backend
@@ -679,13 +669,13 @@ webgl_link_shader :: proc(vs_shader: gl.Shader, fs_shader: gl.Shader, err_buf: [
 
 webgl_load_shader :: proc(
 	s: ^WebGL_State,
-	compiled: sc.Compiled_Shader_View,
+	csi: sc.Compiled_Shader_Info,
 	inputs: []Shader_Input,
 ) -> (
 	_handle: Shader_Handle,
 	_ok: bool,
 ) {
-	code := compiled.code[.GLSL_ES_300]
+	code := csi.code[.GLSL_ES_300]
 
 	@static err: [1024]u8
 	err_msg: string
@@ -739,7 +729,7 @@ webgl_load_shader :: proc(
 
 	gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 
-	if compiled.constants_size > 0 {
+	if csi.constants_size > 0 {
 		block_index := gl.GetUniformBlockIndex(program, sc.CONSTANTS_BLOCK_NAME)
 
 		if block_index >= 0 {
@@ -747,15 +737,18 @@ webgl_load_shader :: proc(
 			gl_shd.constant_buffer = gl.CreateBuffer()
 			gl_shd.has_constant_buffer = true
 			gl.BindBuffer(gl.UNIFORM_BUFFER, gl_shd.constant_buffer)
-			gl.BufferData(gl.UNIFORM_BUFFER, compiled.constants_size, nil, gl.DYNAMIC_DRAW)
+			gl.BufferData(gl.UNIFORM_BUFFER, csi.constants_size, nil, gl.DYNAMIC_DRAW)
 			gl.BindBuffer(gl.UNIFORM_BUFFER, 0)
 		}
 	}
 
-	gl_shd.texture_bindings = make([]WebGL_Texture_Binding, compiled.num_textures, s.allocator)
+	gl_shd.texture_bindings = make([]WebGL_Texture_Binding, csi.num_textures, s.allocator)
 
 	for &binding, binding_idx in gl_shd.texture_bindings {
-		binding.loc = gl.GetUniformLocation(program, sc.compiled_shader_texture(compiled, binding_idx).name)
+		binding.loc = gl.GetUniformLocation(
+			program,
+			sc.compiled_shader_texture(csi, binding_idx).name,
+		)
 	}
 
 	shader_handle, shader_add_err := hm.add(&s.shaders, gl_shd)

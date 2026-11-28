@@ -14,8 +14,6 @@ RENDER_BACKEND_NIL :: Render_Backend_Interface {
 	set_vsync = rbnil_set_vsync,
 	draw = rbnil_draw,
 	resize_swapchain = rbnil_resize_swapchain,
-	get_swapchain_width = rbnil_get_swapchain_width,
-	get_swapchain_height = rbnil_get_swapchain_height,
 	create_texture = rbnil_create_texture,
 	load_texture = rbnil_load_texture,
 	update_texture = rbnil_update_texture,
@@ -83,14 +81,6 @@ rbnil_resize_swapchain :: proc(s: ^RBNil_State, w, h: int) {
 	s.swapchain_height = h
 }
 
-rbnil_get_swapchain_width :: proc(s: ^RBNil_State) -> int {
-	return s.swapchain_width
-}
-
-rbnil_get_swapchain_height :: proc(s: ^RBNil_State) -> int {
-	return s.swapchain_height
-}
-
 rbnil_create_texture :: proc(
 	s: ^RBNil_State,
 	width: int,
@@ -142,15 +132,9 @@ rbnil_destroy_render_target :: proc(s: ^RBNil_State, render_target: Render_Targe
 	
 }
 
-// TODO-UPDATE-COMMENT: The vertex layout now comes from the shader compiler, so the nil backend only hands out a handle.
-//---
-// The nil backend does not parse shader source. It reports the same layout the built-in default
-// shader uses, which is what the batching code in karl2d.odin needs in order to lay out vertices.
-// That's enough to run the library headless (tests, benchmarks, dedicated servers). Custom shaders
-// with a different vertex layout will be reported as if they had the default one.
 rbnil_load_shader :: proc(
 	s: ^RBNil_State,
-	compiled: sc.Compiled_Shader_View,
+	csi: sc.Compiled_Shader_Info,
 	inputs: []Shader_Input,
 ) -> (
 	handle: Shader_Handle,

@@ -1,5 +1,8 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
+import "base:runtime"
 import "core:slice"
 import "core:strings"
 
@@ -160,7 +163,14 @@ spdb_type_id :: proc(types: ^Spdb_Types, t: Type_Index) -> u32 {
 	return id
 }
 
-spdb_def_range :: proc(buf: ^[dynamic]u8, local: Spdb_Local, flags: u16, parent_offset: int, size: int, register_offset: u32) {
+spdb_def_range :: proc(
+	buf: ^[dynamic]u8,
+	local: Spdb_Local,
+	flags: u16,
+	parent_offset: int,
+	size: int,
+	register_offset: u32,
+) {
 	if parent_offset > 0xffff || size > 0xffff {
 		return
 	}
@@ -183,16 +193,37 @@ spdb_def_range :: proc(buf: ^[dynamic]u8, local: Spdb_Local, flags: u16, parent_
 	}
 }
 
-spdb_def_ranges :: proc(c: ^Compiler, buf: ^[dynamic]u8, local: Spdb_Local, t: Type_Index, offset: int, nested: bool) {
+spdb_def_ranges :: proc(
+	c: ^Compiler,
+	buf: ^[dynamic]u8,
+	local: Spdb_Local,
+	t: Type_Index,
+	offset: int,
+	nested: bool,
+) {
 	ty := c.types[t]
 
 	switch ty.kind {
 	case .Scalar, .Vector:
-		spdb_def_range(buf, local, nested ? 5 : 1, offset, int(ty.size) * 4, local.register * 16 + u32(offset))
+		spdb_def_range(
+			buf,
+			local,
+			nested ? 5 : 1,
+			offset,
+			int(ty.size) * 4,
+			local.register * 16 + u32(offset),
+		)
 
 	case .Matrix:
 		for col in 0..<int(ty.size) {
-			spdb_def_range(buf, local, 5, offset + col * 16, int(ty.size) * 4, local.register * 16 + u32(offset + col * 16))
+			spdb_def_range(
+				buf,
+				local,
+				5,
+				offset + col * 16,
+				int(ty.size) * 4,
+				local.register * 16 + u32(offset + col * 16),
+			)
 		}
 
 	case .Array:
@@ -296,7 +327,7 @@ spdb_symbol_end :: proc(buf: ^[dynamic]u8, start: int) {
 	buf[start + 1] = u8(length >> 8)
 }
 
-spdb_names_stream :: proc(names: []string, offsets: []u32, allocator := context.allocator) -> []u8 {
+spdb_names_stream :: proc(names: []string, offsets: []u32, allocator: runtime.Allocator) -> []u8 {
 	buf := make([dynamic]u8, 0, 256, allocator)
 	put_u32(&buf, 0xeffeeffe)
 	put_u32(&buf, 1)
@@ -334,7 +365,12 @@ spdb_names_stream :: proc(names: []string, offsets: []u32, allocator := context.
 	return buf[:]
 }
 
-spdb_info_stream :: proc(guid: [16]u8, names: []string, stream_indices: []u32, allocator := context.allocator) -> []u8 {
+spdb_info_stream :: proc(
+	guid: [16]u8,
+	names: []string,
+	stream_indices: []u32,
+	allocator: runtime.Allocator,
+) -> []u8 {
 	buf := make([dynamic]u8, 0, 256, allocator)
 	put_u32(&buf, 20000404)
 	guid_copy := guid
@@ -400,7 +436,12 @@ spdb_info_stream :: proc(guid: [16]u8, names: []string, stream_indices: []u32, a
 	return buf[:]
 }
 
-spdb_type_stream :: proc(hash_stream: u16, records: []u8, count: int, allocator := context.allocator) -> []u8 {
+spdb_type_stream :: proc(
+	hash_stream: u16,
+	records: []u8,
+	count: int,
+	allocator: runtime.Allocator,
+) -> []u8 {
 	buf := make([dynamic]u8, 0, 56 + len(records), allocator)
 	put_u32(&buf, 20040203)
 	put_u32(&buf, 56)
@@ -421,7 +462,7 @@ spdb_type_stream :: proc(hash_stream: u16, records: []u8, count: int, allocator 
 	return buf[:]
 }
 
-spdb_msf :: proc(streams: [][]u8, allocator := context.allocator) -> []u8 {
+spdb_msf :: proc(streams: [][]u8, allocator: runtime.Allocator) -> []u8 {
 	page := SPDB_PAGE_SIZE
 	total := 0
 
@@ -490,13 +531,19 @@ spdb_msf :: proc(streams: [][]u8, allocator := context.allocator) -> []u8 {
 	return out
 }
 
-emit_spdb :: proc(c: ^Compiler, stage: Stage, shader: []u32, body_start: int, lines: []Spdb_Line, locals: []Spdb_Local) -> []u8 {
-	context.allocator = c.allocator
+emit_spdb :: proc(
+	c: ^Compiler,
+	stage: Stage,
+	shader: []u32,
+	body_start: int,
+	lines: []Spdb_Line,
+	locals: []Spdb_Local,
+) -> []u8 {
 	shader_bytes := slice.to_bytes(shader)
 	code_offset := u32(body_start * 4)
 	code_length := u32(len(shader_bytes)) - code_offset
-	file_name_offsets := make([]u32, len(c.files))
-	file_names := make([]string, len(c.files))
+	file_name_offsets := make([]u32, len(c.files), c.allocator)
+	file_names := make([]string, len(c.files), c.allocator)
 
 	for f, f_idx in c.files {
 		file_names[f_idx] = f.name == "" ? "shader.glsl" : f.name
@@ -511,29 +558,31 @@ emit_spdb :: proc(c: ^Compiler, stage: Stage, shader: []u32, body_start: int, li
 	STREAM_PUBLICS :: 12
 	STREAM_SYMBOLS :: 13
 	STREAM_FIRST_FILE :: 14
-	streams := make([][]u8, STREAM_FIRST_FILE + len(c.files))
-	streams[STREAM_NAMES] = spdb_names_stream(file_names, file_name_offsets)
-	streams[4] = spdb_type_stream(STREAM_IPI_HASH, nil, 0)
-	types := Spdb_Types { c = c, ids = make([]u32, len(c.types)) }
+	streams := make([][]u8, STREAM_FIRST_FILE + len(c.files), c.allocator)
+	streams[STREAM_NAMES] = spdb_names_stream(file_names, file_name_offsets, c.allocator)
+	streams[4] = spdb_type_stream(STREAM_IPI_HASH, nil, 0, c.allocator)
+	types := Spdb_Types { c = c, ids = make([]u32, len(c.types), c.allocator) }
+	types.records = make([dynamic]u8, 0, 1024, c.allocator)
+	types.hashes = make([dynamic]u32, 0, 64, c.allocator)
 
 	for f, f_idx in c.files {
 		streams[STREAM_FIRST_FILE + f_idx] = f.source
 	}
 
-	named := make([]string, 2 + len(c.files))
-	named_streams := make([]u32, 2 + len(c.files))
+	named := make([]string, 2 + len(c.files), c.allocator)
+	named_streams := make([]u32, 2 + len(c.files), c.allocator)
 	named[0] = "/LinkInfo"
 	named_streams[0] = STREAM_LINK_INFO
 	named[1] = "/names"
 	named_streams[1] = STREAM_NAMES
 
 	for name, f_idx in file_names {
-		named[2 + f_idx] = strings.concatenate({ "/src/files/", name })
+		named[2 + f_idx] = strings.concatenate({ "/src/files/", name }, c.allocator)
 		named_streams[2 + f_idx] = u32(STREAM_FIRST_FILE + f_idx)
 	}
 
-	streams[1] = spdb_info_stream(md5(shader_bytes), named, named_streams)
-	module := make([dynamic]u8, 0, 1024 + len(lines) * 8)
+	streams[1] = spdb_info_stream(md5(shader_bytes), named, named_streams, c.allocator)
+	module := make([dynamic]u8, 0, 1024 + len(lines) * 8, c.allocator)
 	put_u32(&module, 4)
 	sym := spdb_symbol_begin(&module, 0x113c)
 	put_u32(&module, 0x110)
@@ -590,8 +639,8 @@ emit_spdb :: proc(c: ^Compiler, stage: Stage, shader: []u32, body_start: int, li
 		}
 	}
 
-	streams[2] = spdb_type_stream(STREAM_TPI_HASH, types.records[:], len(types.hashes))
-	type_hashes := make([dynamic]u8, 0, len(types.hashes) * 4 + 8)
+	streams[2] = spdb_type_stream(STREAM_TPI_HASH, types.records[:], len(types.hashes), c.allocator)
+	type_hashes := make([dynamic]u8, 0, len(types.hashes) * 4 + 8, c.allocator)
 
 	for h in types.hashes {
 		put_u32(&type_hashes, h)
@@ -607,7 +656,7 @@ emit_spdb :: proc(c: ^Compiler, stage: Stage, shader: []u32, body_start: int, li
 	sym = spdb_symbol_begin(&module, 0x0006)
 	spdb_symbol_end(&module, sym)
 	symbols_size := len(module)
-	file_ids := make([]u32, len(c.files))
+	file_ids := make([]u32, len(c.files), c.allocator)
 	put_u32(&module, 0xf4)
 	checksums_size_at := len(module)
 	put_u32(&module, 0)
@@ -660,7 +709,7 @@ emit_spdb :: proc(c: ^Compiler, stage: Stage, shader: []u32, body_start: int, li
 	put_u32(&module, 4)
 	put_u32(&module, 0)
 	streams[STREAM_MODULE] = module[:]
-	symbols := make([dynamic]u8, 0, 32)
+	symbols := make([dynamic]u8, 0, 32, c.allocator)
 	sym = spdb_symbol_begin(&symbols, 0x1125)
 	put_u32(&symbols, 0)
 	put_u32(&symbols, u32(proc_offset))
@@ -668,13 +717,13 @@ emit_spdb :: proc(c: ^Compiler, stage: Stage, shader: []u32, body_start: int, li
 	put_string(&symbols, "main")
 	spdb_symbol_end(&symbols, sym)
 	streams[STREAM_SYMBOLS] = symbols[:]
-	globals := make([dynamic]u8, 0, 16)
+	globals := make([dynamic]u8, 0, 16, c.allocator)
 	put_u32(&globals, 0xffffffff)
 	put_u32(&globals, 0xf12f091a)
 	put_u32(&globals, 0)
 	put_u32(&globals, 0)
 	streams[STREAM_GLOBALS] = globals[:]
-	publics := make([dynamic]u8, 0, 44)
+	publics := make([dynamic]u8, 0, 44, c.allocator)
 	put_u32(&publics, 16)
 
 	for _ in 0..<6 {
@@ -683,7 +732,7 @@ emit_spdb :: proc(c: ^Compiler, stage: Stage, shader: []u32, body_start: int, li
 
 	append(&publics, ..globals[:])
 	streams[STREAM_PUBLICS] = publics[:]
-	dbi := make([dynamic]u8, 0, 512)
+	dbi := make([dynamic]u8, 0, 512, c.allocator)
 	put_u32(&dbi, 0xffffffff)
 	put_u32(&dbi, 19990903)
 	put_u32(&dbi, 1)
@@ -794,5 +843,5 @@ emit_spdb :: proc(c: ^Compiler, stage: Stage, shader: []u32, body_start: int, li
 	set_u32(dbi[:], sizes_at + 24, u32(len(dbi) - optional_start))
 	set_u32(dbi[:], sizes_at + 28, u32(optional_start - ec_start))
 	streams[3] = dbi[:]
-	return spdb_msf(streams)
+	return spdb_msf(streams, c.allocator)
 }

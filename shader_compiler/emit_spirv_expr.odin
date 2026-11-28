@@ -1,3 +1,5 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 Spv_Lvalue :: struct {
@@ -37,7 +39,13 @@ spv_lvalue :: proc(g: ^Spv, e: Expr_Index) -> Spv_Lvalue {
 		if v.kind == .Uniform && v.type != T_SAMPLER_2D {
 			member_type := spv_type(g, spv_uniform_type(g, v.type))
 			ptr_type := spv_ptr_type(g, member_type, SPV_STORAGE_UNIFORM)
-			ptr := spv_value(g, 65, ptr_type, g.constants_var, spv_const(g, T_INT, u32(g.var_member[ex.var])))
+			ptr := spv_value(
+				g,
+				65,
+				ptr_type,
+				g.constants_var,
+				spv_const(g, T_INT, u32(g.var_member[ex.var])),
+			)
 
 			return {
 				ptr = ptr,
@@ -103,7 +111,14 @@ spv_swizzle :: proc(g: ^Spv, value: u32, scalar: Scalar, count: int, swizzle: [4
 		return spv_value(g, 81, spv_type(g, type_vec(scalar, 1)), value, u32(swizzle[0]))
 	}
 
-	operands := [6]u32 { value, value, u32(swizzle[0]), u32(swizzle[1]), u32(swizzle[2]), u32(swizzle[3]) }
+	operands := [6]u32 {
+		value,
+		value,
+		u32(swizzle[0]),
+		u32(swizzle[1]),
+		u32(swizzle[2]),
+		u32(swizzle[3]),
+	}
 	return spv_value(g, 79, spv_type(g, type_vec(scalar, count)), ..operands[:2 + count])
 }
 
@@ -167,7 +182,15 @@ spv_splat :: proc(g: ^Spv, value: u32, from: Type_Index, to: Type_Index) -> u32 
 	return spv_value(g, 80, spv_type(g, to), ..parts[:c.types[to].size])
 }
 
-spv_matrix_columns :: proc(g: ^Spv, op: u32, t: Type_Index, ta: Type_Index, tb: Type_Index, a: u32, b: u32) -> u32 {
+spv_matrix_columns :: proc(
+	g: ^Spv,
+	op: u32,
+	t: Type_Index,
+	ta: Type_Index,
+	tb: Type_Index,
+	a: u32,
+	b: u32,
+) -> u32 {
 	c := g.c
 	n := int(c.types[t].size)
 	column_type := type_vec(.Float, n)
@@ -220,7 +243,9 @@ spv_equal :: proc(g: ^Spv, t: Type_Index, a: u32, b: u32) -> u32 {
 		return spv_value(g, 155, bool_type, each)
 
 	case .Matrix, .Array, .Struct:
-		count := ty.kind == .Matrix ? int(ty.size) : ty.kind == .Array ? int(ty.len) : len(ty.fields)
+		count := ty.kind == .Matrix ? int(ty.size) : ty.kind == .Array ? int(ty.len) : len(
+			ty.fields,
+		)
 		result: u32
 
 		for i in 0..<count {
@@ -276,7 +301,15 @@ spv_compare :: proc(g: ^Spv, op: Token_Kind, scalar: Scalar, type: u32, a: u32, 
 	return spv_value(g, codes[index], type, a, b)
 }
 
-spv_binop :: proc(g: ^Spv, op: Token_Kind, t: Type_Index, ta: Type_Index, tb: Type_Index, a: u32, b: u32) -> u32 {
+spv_binop :: proc(
+	g: ^Spv,
+	op: Token_Kind,
+	t: Type_Index,
+	ta: Type_Index,
+	tb: Type_Index,
+	a: u32,
+	b: u32,
+) -> u32 {
 	c := g.c
 	result := c.types[t]
 	at := c.types[ta]
@@ -457,7 +490,10 @@ spv_construct_expr :: proc(g: ^Spv, ex: Expr) -> u32 {
 		return spv_value(g, 80, spv_type(g, ex.type), ..parts)
 	}
 
-	if len(args) == 1 && (ty.kind == .Scalar || ty.kind == .Vector) && first.kind == ty.kind && first.size == ty.size {
+	if len(args) == 1 &&
+	   (ty.kind == .Scalar || ty.kind == .Vector) &&
+	   first.kind == ty.kind &&
+	   first.size == ty.size {
 		return spv_convert(g, spv_expr(g, args[0]), first_type, ex.type)
 	}
 
@@ -638,7 +674,14 @@ spv_builtin :: proc(g: ^Spv, ex: Expr) -> u32 {
 		return spv_ext(g, type, 48, spv_splat(g, a[0], t[0], ex.type), a[1])
 
 	case .Smoothstep:
-		return spv_ext(g, type, 49, spv_splat(g, a[0], t[0], ex.type), spv_splat(g, a[1], t[1], ex.type), a[2])
+		return spv_ext(
+			g,
+			type,
+			49,
+			spv_splat(g, a[0], t[0], ex.type),
+			spv_splat(g, a[1], t[1], ex.type),
+			a[2],
+		)
 
 	case .Dot:
 		if c.types[t[0]].kind == .Scalar {
@@ -747,7 +790,13 @@ spv_expr :: proc(g: ^Spv, e: Expr_Index) -> u32 {
 
 		temp := spv_local(g, base_type)
 		spv_code(g, 62, temp, base)
-		ptr := spv_value(g, 65, spv_ptr_type(g, type, SPV_STORAGE_FUNCTION), temp, spv_expr(g, ex.b))
+		ptr := spv_value(
+			g,
+			65,
+			spv_ptr_type(g, type, SPV_STORAGE_FUNCTION),
+			temp,
+			spv_expr(g, ex.b),
+		)
 		return spv_value(g, 61, type, ptr)
 
 	case .Field:
@@ -762,7 +811,13 @@ spv_expr :: proc(g: ^Spv, e: Expr_Index) -> u32 {
 			return spv_load(g, spv_lvalue(g, e))
 		}
 
-		return spv_swizzle(g, spv_expr(g, ex.a), c.types[ex.type].scalar, int(ex.swizzle_count), ex.swizzle)
+		return spv_swizzle(
+			g,
+			spv_expr(g, ex.a),
+			c.types[ex.type].scalar,
+			int(ex.swizzle_count),
+			ex.swizzle,
+		)
 
 	case .Binary:
 		if ex.op == .And_And || ex.op == .Or_Or {
@@ -795,7 +850,15 @@ spv_expr :: proc(g: ^Spv, e: Expr_Index) -> u32 {
 			lv := spv_lvalue(g, ex.a)
 			old := spv_load(g, lv)
 			scalar_type := type_vec(c.types[ex.type].scalar, 1)
-			changed := spv_binop(g, ex.op == .Inc ? .Plus : .Minus, ex.type, ex.type, scalar_type, old, spv_one(g, scalar_type))
+			changed := spv_binop(
+				g,
+				ex.op == .Inc ? .Plus : .Minus,
+				ex.type,
+				ex.type,
+				scalar_type,
+				old,
+				spv_one(g, scalar_type),
+			)
 			spv_store(g, lv, changed)
 			return ex.postfix ? old : changed
 		}
@@ -827,7 +890,15 @@ spv_expr :: proc(g: ^Spv, e: Expr_Index) -> u32 {
 
 		if ex.op != .Assign {
 			old := spv_load(g, lv)
-			value = spv_binop(g, compound_op(ex.op), ex.type, ex.type, c.exprs[ex.b].type, old, value)
+			value = spv_binop(
+				g,
+				compound_op(ex.op),
+				ex.type,
+				ex.type,
+				c.exprs[ex.b].type,
+				old,
+				value,
+			)
 		}
 
 		spv_store(g, lv, value)

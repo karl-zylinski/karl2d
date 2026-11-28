@@ -1,4 +1,8 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
+
+import "core:fmt"
 
 MAX_TEXTURES :: 16
 
@@ -22,6 +26,17 @@ push_scope :: proc(c: ^Compiler) {
 }
 
 pop_scope :: proc(c: ^Compiler) {
+	if c.visible_local_structs > 0 {
+		depth := i32(len(c.scope_marks))
+
+		for &t in c.types {
+			if t.scope_depth == depth && !t.hidden {
+				t.hidden = true
+				c.visible_local_structs -= 1
+			}
+		}
+	}
+
 	resize(&c.scope, pop(&c.scope_marks))
 }
 
@@ -65,7 +80,15 @@ parse_qualifiers :: proc(c: ^Compiler) -> Qualifiers {
 		case .Kw_Flat: q.interpolation = .Flat
 		case .Kw_Smooth: q.interpolation = .Smooth
 		case .Kw_Noperspective:
-			compile_error(c, tok.file, tok.line, "'noperspective' is not supported, because GLSL ES (web and Android) does not have it. Remove it: when gl_Position.w is 1, as it is in 2D, it makes no difference. With a perspective projection, multiply the value by gl_Position.w in the vertex stage and by gl_FragCoord.w in the fragment stage")
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"'noperspective' is not supported, because GLSL ES (web and Android) does not " +
+				"have it. Remove it: when gl_Position.w is 1, as it is in 2D, it makes no " +
+				"difference. With a perspective projection, multiply the value by gl_Position.w " +
+				"in the vertex stage and by gl_FragCoord.w in the fragment stage",
+			)
 			return q
 		case .Kw_Highp, .Kw_Mediump, .Kw_Lowp:
 
@@ -76,8 +99,22 @@ parse_qualifiers :: proc(c: ^Compiler) -> Qualifiers {
 			for !c.failed {
 				name := expect(c, .Ident, "a layout name")
 
+				if name.text == "std140" {
+					if !accept(c, .Comma) {
+						break
+					}
+
+					continue
+				}
+
 				if name.text != "location" {
-					compile_error(c, name.file, name.line, "layout(%s) is not supported, only layout(location = N)", name.text)
+					compile_error(
+						c,
+						name.file,
+						name.line,
+						"layout(%s) is not supported, only layout(location = N) and layout(std140)",
+						name.text,
+					)
 					return q
 				}
 
@@ -154,9 +191,10 @@ parse_type :: proc(c: ^Compiler) -> Type_Index {
 
 is_unsupported_type_name :: proc(name: string) -> bool {
 	switch name {
-	case "double", "dvec2", "dvec3", "dvec4", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4",
-	     "mat4x2", "mat4x3", "mat4x4", "sampler1D", "sampler3D", "samplerCube", "sampler2DArray",
-	     "sampler2DShadow", "sampler2DRect", "sampler2DMS", "isampler2D", "usampler2D":
+	case "double", "dvec2", "dvec3", "dvec4", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3",
+	     "mat3x4", "mat4x2", "mat4x3", "mat4x4", "sampler1D", "sampler3D", "samplerCube",
+	     "sampler2DArray", "sampler2DShadow", "sampler2DRect", "sampler2DMS", "isampler2D",
+	     "usampler2D":
 		return true
 	}
 
@@ -173,11 +211,12 @@ is_reserved_name :: proc(name: string) -> bool {
 	}
 
 	switch name {
-	case CONSTANTS_BLOCK_NAME, "attribute", "varying", "centroid", "invariant", "common", "partition", "active",
-	     "asm", "class", "union", "enum", "typedef", "template", "this", "packed", "goto", "inline", "noinline",
-	     "volatile", "public", "static", "extern", "external", "interface", "long", "short", "half", "fixed",
-	     "unsigned", "superp", "input", "output", "filter", "sizeof", "cast", "namespace", "using", "sample",
-	     "patch", "subroutine", "resource", "atomic_uint", "coherent", "restrict", "readonly", "writeonly",
+	case CONSTANTS_BLOCK_NAME, "attribute", "varying", "centroid", "invariant", "common",
+	     "partition", "active", "asm", "class", "union", "enum", "typedef", "template", "this",
+	     "packed", "goto", "inline", "noinline", "volatile", "public", "static", "extern",
+	     "external", "interface", "long", "short", "half", "fixed", "unsigned", "superp", "input",
+	     "output", "filter", "sizeof", "cast", "namespace", "using", "sample", "patch",
+	     "subroutine", "resource", "atomic_uint", "coherent", "restrict", "readonly", "writeonly",
 	     "precise", "register":
 		return true
 	}
@@ -214,18 +253,14 @@ parse_program :: proc(c: ^Compiler) {
 		case .Stage_Vertex, .Stage_Fragment:
 			advance(c)
 			stage := tok.kind == .Stage_Vertex ? Stage.Vertex : Stage.Fragment
+			clear(&c.scope)
 
-			if stage in c.seen_stages {
-				compile_error(c, tok.file, tok.line, "This stage is already declared")
-				return
+			for &t in c.types {
+				if t.kind == .Struct {
+					t.hidden = true
+				}
 			}
 
-			if c.seen_stages == {} {
-				c.stage_scope_start = len(c.scope)
-			}
-
-			resize(&c.scope, c.stage_scope_start)
-			c.seen_stages += { stage }
 			c.stage = stage
 
 		case .Semicolon:
@@ -254,12 +289,20 @@ parse_struct :: proc(c: ^Compiler) {
 		return
 	}
 
-	if lookup_type(c, name) != T_NONE {
+	depth := i32(len(c.scope_marks))
+	existing := lookup_type(c, name)
+
+	if existing != T_NONE && existing < T_FIRST_USER {
 		compile_error(c, name.file, name.line, "The type '%s' is already declared", name.text)
 		return
 	}
 
-	fields := make([dynamic]Field, 0, 8)
+	if existing != T_NONE && c.types[existing].scope_depth == depth {
+		compile_error(c, name.file, name.line, "The type '%s' is already declared", name.text)
+		return
+	}
+
+	fields := make([dynamic]Field, 0, 8, c.allocator)
 
 	for peek(c) != .RBrace && peek(c) != .EOF {
 		parse_qualifiers(c)
@@ -274,13 +317,25 @@ parse_struct :: proc(c: ^Compiler) {
 			}
 
 			if unsized || field_type == T_VOID || type_contains_sampler(c, field_type) {
-				compile_error(c, field_name.file, field_name.line, "The field '%s' has a type that cannot be used in a struct", field_name.text)
+				compile_error(
+					c,
+					field_name.file,
+					field_name.line,
+					"The field '%s' has a type that cannot be used in a struct",
+					field_name.text,
+				)
 				return
 			}
 
 			for f in fields {
 				if f.name == field_name.text {
-					compile_error(c, field_name.file, field_name.line, "The field '%s' is already declared", field_name.text)
+					compile_error(
+						c,
+						field_name.file,
+						field_name.line,
+						"The field '%s' is already declared",
+						field_name.text,
+					)
 					return
 				}
 			}
@@ -307,6 +362,90 @@ parse_struct :: proc(c: ^Compiler) {
 		return
 	}
 
+	type := declare_struct(c, name, fields[:])
+
+	if depth > 0 {
+		c.types[type].local_name = name.text
+		c.types[type].name = fmt.aprintf(
+			"karl2d_local_%d_%s",
+			int(type),
+			name.text,
+			allocator = c.allocator,
+		)
+		c.types[type].scope_depth = depth
+		c.visible_local_structs += 1
+	}
+}
+
+share_type :: proc(c: ^Compiler, type: Type_Index) {
+	ty := c.types[type]
+
+	if ty.kind == .Array {
+		share_type(c, ty.elem)
+		return
+	}
+
+	if ty.kind != .Struct {
+		return
+	}
+
+	c.types[type].stage = .Shared
+
+	for f in ty.fields {
+		share_type(c, f.type)
+	}
+}
+
+declare_struct :: proc(c: ^Compiler, name: Token, fields: []Field) -> Type_Index {
+	if len(c.scope_marks) == 0 {
+		for &t, t_idx in c.types {
+			if t.kind != .Struct {
+				continue
+			}
+
+			if !t.hidden {
+				continue
+			}
+
+			if t.scope_depth != 0 {
+				continue
+			}
+
+			if t.name != name.text {
+				continue
+			}
+
+			same := len(t.fields) == len(fields)
+
+			if same {
+				for f, f_idx in fields {
+					if t.fields[f_idx].name != f.name || t.fields[f_idx].type != f.type {
+						same = false
+						break
+					}
+				}
+			}
+
+			if same {
+				t.hidden = false
+				t.stage = .Shared
+				return Type_Index(t_idx)
+			}
+
+			if t.stage == .Shared {
+				compile_error(
+					c,
+					name.file,
+					name.line,
+					"The struct '%s' is used by a uniform, so it must have the same fields in " +
+					"both shaders",
+					name.text,
+				)
+				return T_NONE
+			}
+		}
+	}
+
 	offset := 0
 
 	for &f in fields {
@@ -316,8 +455,106 @@ parse_struct :: proc(c: ^Compiler) {
 		offset += field_size
 	}
 
-	append(&c.types, Type { kind = .Struct, name = name.text, fields = fields[:] })
+	append(&c.types, Type { kind = .Struct, name = name.text, fields = fields, stage = c.stage })
 	append(&c.decls, Decl { kind = .Struct, index = i32(len(c.types) - 1) })
+	return Type_Index(len(c.types) - 1)
+}
+
+parse_uniform_block :: proc(c: ^Compiler, q: Qualifiers) {
+	block_name := c.tokens[c.tok]
+	advance(c)
+	advance(c)
+	fields := make([dynamic]Field, 0, 8, c.allocator)
+	names := make([dynamic]Token, 0, 8, c.allocator)
+
+	for peek(c) != .RBrace && peek(c) != .EOF {
+		parse_qualifiers(c)
+		member_base := parse_type(c)
+
+		for !c.failed {
+			member_name := expect(c, .Ident, "a name")
+			member_type, unsized := parse_array_suffix(c, member_base)
+
+			if c.failed {
+				return
+			}
+
+			if unsized {
+				compile_error(
+					c,
+					member_name.file,
+					member_name.line,
+					"The array '%s' needs a size",
+					member_name.text,
+				)
+				return
+			}
+
+			if type_contains_sampler(c, member_type) {
+				compile_error(
+					c,
+					member_name.file,
+					member_name.line,
+					"A sampler2D cannot be inside a uniform block. Declare it as 'uniform " +
+					"sampler2D %s;'",
+					member_name.text,
+				)
+				return
+			}
+
+			append(&fields, Field { name = member_name.text, type = member_type })
+			append(&names, member_name)
+
+			if !accept(c, .Comma) {
+				break
+			}
+		}
+
+		expect(c, .Semicolon, "';'")
+	}
+
+	expect(c, .RBrace, "'}'")
+
+	if c.failed {
+		return
+	}
+
+	if len(fields) == 0 {
+		compile_error(
+			c,
+			block_name.file,
+			block_name.line,
+			"The uniform block '%s' has no members",
+			block_name.text,
+		)
+		return
+	}
+
+	if peek(c) != .Ident {
+		expect(c, .Semicolon, "';'")
+
+		for f, f_idx in fields {
+			declare_global(c, q, f.type, names[f_idx], 0)
+		}
+
+		return
+	}
+
+	instance_name := c.tokens[c.tok]
+	advance(c)
+	expect(c, .Semicolon, "';'")
+
+	if c.failed {
+		return
+	}
+
+	type := lookup_type(c, block_name)
+
+	if type == T_NONE {
+		type = declare_struct(c, block_name, fields[:])
+	}
+
+	declare_global(c, q, type, instance_name, 0)
 }
 
 parse_global :: proc(c: ^Compiler) {
@@ -330,7 +567,7 @@ parse_global :: proc(c: ^Compiler) {
 	first := c.tokens[c.tok]
 
 	if q.is_uniform && first.kind == .Ident && peek_at(c, 1) == .LBrace {
-		compile_error(c, first.file, first.line, "Uniform blocks are not supported. Declare each uniform on its own, or use a struct as the uniform's type")
+		parse_uniform_block(c, q)
 		return
 	}
 
@@ -379,7 +616,13 @@ parse_global :: proc(c: ^Compiler) {
 	expect(c, .Semicolon, "';'")
 }
 
-declare_global :: proc(c: ^Compiler, q: Qualifiers, type: Type_Index, name: Token, init_expr: Expr_Index) {
+declare_global :: proc(
+	c: ^Compiler,
+	q: Qualifiers,
+	type: Type_Index,
+	name: Token,
+	init_expr: Expr_Index,
+) {
 	init := init_expr
 
 	if type == T_VOID {
@@ -410,26 +653,53 @@ declare_global :: proc(c: ^Compiler, q: Qualifiers, type: Type_Index, name: Toke
 	is_sampler := type_contains_sampler(c, type)
 
 	if is_sampler && (!q.is_uniform || type != T_SAMPLER_2D) {
-		compile_error(c, name.file, name.line, "A sampler2D can only be declared as 'uniform sampler2D %s;'", name.text)
+		compile_error(
+			c,
+			name.file,
+			name.line,
+			"A sampler2D can only be declared as 'uniform sampler2D %s;'",
+			name.text,
+		)
 		return
 	}
 
 	if q.is_uniform {
 		v.kind = .Uniform
+		share_type(c, type)
 		list := is_sampler ? &c.textures : &c.uniforms
 
 		if is_sampler && len(c.textures) >= MAX_TEXTURES {
-			compile_error(c, name.file, name.line, "Too many textures, a shader can use at most %d", MAX_TEXTURES)
+			compile_error(
+				c,
+				name.file,
+				name.line,
+				"Too many textures, a shader can use at most %d",
+				MAX_TEXTURES,
+			)
 			return
 		}
 
 		if init != 0 && !is_const_expr(c, init) {
-			compile_error(c, name.file, name.line, "The default value of the uniform '%s' must be constant", name.text)
+			compile_error(
+				c,
+				name.file,
+				name.line,
+				"The default value of the uniform '%s' must be constant",
+				name.text,
+			)
 			return
 		}
 
-		if (c.types[type].kind == .Struct || c.types[type].kind == .Array) && type_contains_bool(c, type) {
-			compile_error(c, name.file, name.line, "The uniform '%s' has a bool inside a struct or array, which is not supported. Use an int instead", name.text)
+		if (c.types[type].kind == .Struct || c.types[type].kind == .Array) &&
+		   type_contains_bool(c, type) {
+			compile_error(
+				c,
+				name.file,
+				name.line,
+				"The uniform '%s' has a bool inside a struct or array, which is not supported. " +
+				"Use an int instead",
+				name.text,
+			)
 			return
 		}
 
@@ -445,7 +715,13 @@ declare_global :: proc(c: ^Compiler, q: Qualifiers, type: Type_Index, name: Toke
 			}
 
 			if ev.type != type {
-				compile_error(c, name.file, name.line, "The uniform '%s' has a different type in the other stage", name.text)
+				compile_error(
+					c,
+					name.file,
+					name.line,
+					"The uniform '%s' has a different type in the other stage",
+					name.text,
+				)
 				return
 			}
 
@@ -465,11 +741,6 @@ declare_global :: proc(c: ^Compiler, q: Qualifiers, type: Type_Index, name: Toke
 	}
 
 	if q.is_in || q.is_out {
-		if c.stage == .Shared {
-			compile_error(c, name.file, name.line, "'%s' must be declared after #vertex or #fragment", name.text)
-			return
-		}
-
 		ty := c.types[type]
 
 		if ty.kind != .Scalar && ty.kind != .Vector {
@@ -491,7 +762,13 @@ declare_global :: proc(c: ^Compiler, q: Qualifiers, type: Type_Index, name: Toke
 
 		if c.stage == .Vertex && q.is_in {
 			if ty.scalar != .Float {
-				compile_error(c, name.file, name.line, "The vertex input '%s' must be a float or a float vector", name.text)
+				compile_error(
+					c,
+					name.file,
+					name.line,
+					"The vertex input '%s' must be a float or a float vector",
+					name.text,
+				)
 				return
 			}
 
@@ -506,7 +783,13 @@ declare_global :: proc(c: ^Compiler, q: Qualifiers, type: Type_Index, name: Toke
 
 		if c.stage == .Fragment && q.is_out {
 			if type != T_VEC4 {
-				compile_error(c, name.file, name.line, "The fragment output '%s' must be a vec4", name.text)
+				compile_error(
+					c,
+					name.file,
+					name.line,
+					"The fragment output '%s' must be a vec4",
+					name.text,
+				)
 				return
 			}
 
@@ -541,12 +824,26 @@ declare_global :: proc(c: ^Compiler, q: Qualifiers, type: Type_Index, name: Toke
 			}
 
 			if vv.type != type {
-				compile_error(c, name.file, name.line, "'%s' is a '%s' here but a '%s' in the vertex stage", name.text, type_name(c, type), type_name(c, vv.type))
+				compile_error(
+					c,
+					name.file,
+					name.line,
+					"'%s' is a '%s' here but a '%s' in the vertex stage",
+					name.text,
+					type_name(c, type),
+					type_name(c, vv.type),
+				)
 				return
 			}
 
 			if vv.interpolation != v.interpolation {
-				compile_error(c, name.file, name.line, "'%s' has a different interpolation in the vertex stage", name.text)
+				compile_error(
+					c,
+					name.file,
+					name.line,
+					"'%s' has a different interpolation in the vertex stage",
+					name.text,
+				)
 				return
 			}
 
@@ -554,12 +851,24 @@ declare_global :: proc(c: ^Compiler, q: Qualifiers, type: Type_Index, name: Toke
 			return
 		}
 
-		compile_error(c, name.file, name.line, "The fragment input '%s' has no matching 'out' in the vertex stage", name.text)
+		compile_error(
+			c,
+			name.file,
+			name.line,
+			"The fragment input '%s' has no matching 'out' in the vertex stage",
+			name.text,
+		)
 		return
 	}
 
 	if init != 0 && !is_const_expr(c, init) {
-		compile_error(c, name.file, name.line, "The initial value of '%s' must be constant. Assign it inside main instead", name.text)
+		compile_error(
+			c,
+			name.file,
+			name.line,
+			"The initial value of '%s' must be constant. Assign it inside main instead",
+			name.text,
+		)
 		return
 	}
 
@@ -616,7 +925,8 @@ is_const_expr :: proc(c: ^Compiler, e: Expr_Index) -> bool {
 	case .Construct, .Builtin_Call:
 		if ex.kind == .Builtin_Call {
 			#partial switch ex.builtin {
-			case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size, .DFdx, .DFdy, .Fwidth:
+			case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size, .DFdx, .DFdy,
+			     .Fwidth:
 				return false
 			}
 		}
@@ -639,7 +949,7 @@ is_const_expr :: proc(c: ^Compiler, e: Expr_Index) -> bool {
 
 parse_function :: proc(c: ^Compiler, q: Qualifiers, return_type: Type_Index, name: Token) {
 	advance(c)
-	params := make([dynamic]Var_Index, 0, 8)
+	params := make([dynamic]Var_Index, 0, 8, c.allocator)
 	push_scope(c)
 
 	if peek(c) == .Ident && c.tokens[c.tok].text == "void" && peek_at(c, 1) == .RParen {
@@ -664,7 +974,13 @@ parse_function :: proc(c: ^Compiler, q: Qualifiers, return_type: Type_Index, nam
 		}
 
 		if unsized || param_type == T_VOID {
-			compile_error(c, param_name.file, param_name.line, "The parameter '%s' has a type that cannot be used here", param_name.text)
+			compile_error(
+				c,
+				param_name.file,
+				param_name.line,
+				"The parameter '%s' has a type that cannot be used here",
+				param_name.text,
+			)
 			break
 		}
 
@@ -686,7 +1002,12 @@ parse_function :: proc(c: ^Compiler, q: Qualifiers, return_type: Type_Index, nam
 		}
 
 		if param_type == T_SAMPLER_2D && v.param_qualifier != .In {
-			compile_error(c, param_name.file, param_name.line, "A sampler2D parameter cannot be 'out' or 'inout'")
+			compile_error(
+				c,
+				param_name.file,
+				param_name.line,
+				"A sampler2D parameter cannot be 'out' or 'inout'",
+			)
 			break
 		}
 
@@ -743,7 +1064,13 @@ parse_function :: proc(c: ^Compiler, q: Qualifiers, return_type: Type_Index, nam
 		}
 
 		if f.has_body || f.return_type != return_type {
-			compile_error(c, name.file, name.line, "The function '%s' is already declared", name.text)
+			compile_error(
+				c,
+				name.file,
+				name.line,
+				"The function '%s' is already declared",
+				name.text,
+			)
 			return
 		}
 
@@ -766,11 +1093,6 @@ parse_function :: proc(c: ^Compiler, q: Qualifiers, return_type: Type_Index, nam
 	c.funcs[func_idx].params = params[:]
 
 	if name.text == "main" {
-		if c.stage == .Shared {
-			compile_error(c, name.file, name.line, "'main' must be declared after #vertex or #fragment")
-			return
-		}
-
 		if return_type != T_VOID || len(params) != 0 {
 			compile_error(c, name.file, name.line, "'main' must be declared as 'void main()'")
 			return
@@ -906,7 +1228,13 @@ parse_local_decl :: proc(c: ^Compiler) -> Stmt_Index {
 		}
 
 		if type == T_VOID || type_contains_sampler(c, type) {
-			compile_error(c, name.file, name.line, "'%s' has a type that cannot be used for a variable", name.text)
+			compile_error(
+				c,
+				name.file,
+				name.line,
+				"'%s' has a type that cannot be used for a variable",
+				name.text,
+			)
 			return 0
 		}
 
@@ -933,7 +1261,14 @@ parse_local_decl :: proc(c: ^Compiler) -> Stmt_Index {
 			}
 
 			if !is_const_expr(c, init) {
-				compile_error(c, name.file, name.line, "The value of the constant '%s' is not constant. Remove 'const' or use only constants in the value", name.text)
+				compile_error(
+					c,
+					name.file,
+					name.line,
+					"The value of the constant '%s' is not constant. Remove 'const' or use only " +
+					"constants in the value",
+					name.text,
+				)
 				return 0
 			}
 
@@ -941,7 +1276,10 @@ parse_local_decl :: proc(c: ^Compiler) -> Stmt_Index {
 		}
 
 		idx := declare_var(c, v)
-		s := new_stmt(c, Stmt { kind = .Decl, var = idx, expr = init, file = name.file, line = name.line })
+		s := new_stmt(
+			c,
+			Stmt { kind = .Decl, var = idx, expr = init, file = name.file, line = name.line },
+		)
 
 		if first == 0 {
 			first = s
@@ -968,7 +1306,14 @@ parse_condition :: proc(c: ^Compiler, what: string) -> Expr_Index {
 	}
 
 	if c.exprs[e].type != T_BOOL {
-		compile_error(c, tok.file, tok.line, "The condition of %s must be a bool but its type is '%s'", what, type_name(c, c.exprs[e].type))
+		compile_error(
+			c,
+			tok.file,
+			tok.line,
+			"The condition of %s must be a bool but its type is '%s'",
+			what,
+			type_name(c, c.exprs[e].type),
+		)
 		return 0
 	}
 
@@ -1002,7 +1347,17 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 			pop_scope(c)
 		}
 
-		return new_stmt(c, Stmt { kind = .If, expr = cond, body = body, else_body = else_body, file = tok.file, line = tok.line })
+		return new_stmt(
+			c,
+			Stmt {
+				kind = .If,
+				expr = cond,
+				body = body,
+				else_body = else_body,
+				file = tok.file,
+				line = tok.line,
+			},
+		)
 
 	case .Kw_For:
 		advance(c)
@@ -1015,7 +1370,15 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 				init = parse_local_decl(c)
 			} else {
 				init_tok := c.tokens[c.tok]
-				init = new_stmt(c, Stmt { kind = .Expr, expr = parse_expr(c), file = init_tok.file, line = init_tok.line })
+				init = new_stmt(
+					c,
+					Stmt {
+						kind = .Expr,
+						expr = parse_expr(c),
+						file = init_tok.file,
+						line = init_tok.line,
+					},
+				)
 			}
 
 			expect(c, .Semicolon, "';'")
@@ -1039,7 +1402,18 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 		body := peek(c) == .LBrace ? parse_block(c, false) : parse_statement(c)
 		c.loop_depth -= 1
 		pop_scope(c)
-		return new_stmt(c, Stmt { kind = .For, first = init, expr = cond, post = post, body = body, file = tok.file, line = tok.line })
+		return new_stmt(
+			c,
+			Stmt {
+				kind = .For,
+				first = init,
+				expr = cond,
+				post = post,
+				body = body,
+				file = tok.file,
+				line = tok.line,
+			},
+		)
 
 	case .Kw_While:
 		advance(c)
@@ -1051,7 +1425,10 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 		body := parse_statement(c)
 		c.loop_depth -= 1
 		pop_scope(c)
-		return new_stmt(c, Stmt { kind = .While, expr = cond, body = body, file = tok.file, line = tok.line })
+		return new_stmt(
+			c,
+			Stmt { kind = .While, expr = cond, body = body, file = tok.file, line = tok.line },
+		)
 
 	case .Kw_Do:
 		advance(c)
@@ -1065,7 +1442,10 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 		cond := parse_condition(c, "'while'")
 		expect(c, .RParen, "')'")
 		expect(c, .Semicolon, "';'")
-		return new_stmt(c, Stmt { kind = .Do_While, expr = cond, body = body, file = tok.file, line = tok.line })
+		return new_stmt(
+			c,
+			Stmt { kind = .Do_While, expr = cond, body = body, file = tok.file, line = tok.line },
+		)
 
 	case .Kw_Return:
 		advance(c)
@@ -1086,7 +1466,13 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 
 			value = convert_to(c, value, return_type, "returned value")
 		} else if return_type != T_VOID {
-			compile_error(c, tok.file, tok.line, "This function must return a '%s'", type_name(c, return_type))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"This function must return a '%s'",
+				type_name(c, return_type),
+			)
 			return 0
 		}
 
@@ -1102,7 +1488,14 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 		}
 
 		expect(c, .Semicolon, "';'")
-		return new_stmt(c, Stmt { kind = tok.kind == .Kw_Break ? .Break : .Continue, file = tok.file, line = tok.line })
+		return new_stmt(
+			c,
+			Stmt {
+				kind = tok.kind == .Kw_Break ? .Break : .Continue,
+				file = tok.file,
+				line = tok.line,
+			},
+		)
 
 	case .Kw_Discard:
 		advance(c)
@@ -1124,7 +1517,13 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 		selector_type := c.exprs[selector].type
 
 		if selector_type != T_INT && selector_type != T_UINT {
-			compile_error(c, tok.file, tok.line, "A switch needs an int but got '%s'", type_name(c, selector_type))
+			compile_error(
+				c,
+				tok.file,
+				tok.line,
+				"A switch needs an int but got '%s'",
+				type_name(c, selector_type),
+			)
 			return 0
 		}
 
@@ -1148,8 +1547,14 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 					break
 				}
 
-				if c.exprs[value].kind != .Literal || !can_convert(c, c.exprs[value].type, selector_type) {
-					compile_error(c, label.file, label.line, "A case needs a constant of the same type as the switch")
+				if c.exprs[value].kind != .Literal ||
+				   !can_convert(c, c.exprs[value].type, selector_type) {
+					compile_error(
+						c,
+						label.file,
+						label.line,
+						"A case needs a constant of the same type as the switch",
+					)
 					break
 				}
 
@@ -1160,7 +1565,15 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 				}
 
 				append(&values, c.exprs[value].ival)
-				s = new_stmt(c, Stmt { kind = .Case, expr = make_cast(c, value, selector_type), file = label.file, line = label.line })
+				s = new_stmt(
+					c,
+					Stmt {
+						kind = .Case,
+						expr = make_cast(c, value, selector_type),
+						file = label.file,
+						line = label.line,
+					},
+				)
 			} else if label.kind == .Kw_Default {
 				advance(c)
 				expect(c, .Colon, "':'")
@@ -1173,7 +1586,12 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 				s = new_stmt(c, Stmt { kind = .Default, file = label.file, line = label.line })
 			} else {
 				if first == 0 {
-					compile_error(c, label.file, label.line, "A switch must start with 'case' or 'default'")
+					compile_error(
+						c,
+						label.file,
+						label.line,
+						"A switch must start with 'case' or 'default'",
+					)
 					break
 				}
 
@@ -1206,18 +1624,32 @@ parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
 		}
 
 		if last != 0 && (c.stmts[last].kind == .Case || c.stmts[last].kind == .Default) {
-			compile_error(c, close.file, close.line, "The last case of the switch has no statements. Add a 'break;'")
+			compile_error(
+				c,
+				close.file,
+				close.line,
+				"The last case of the switch has no statements. Add a 'break;'",
+			)
 			return 0
 		}
 
-		return new_stmt(c, Stmt { kind = .Switch, expr = selector, first = first, file = tok.file, line = tok.line })
+		return new_stmt(
+			c,
+			Stmt {
+				kind = .Switch,
+				expr = selector,
+				first = first,
+				file = tok.file,
+				line = tok.line,
+			},
+		)
 
 	case .Kw_Case, .Kw_Default:
 		compile_error(c, tok.file, tok.line, "'%s' can only be used inside a switch", tok.text)
 		return 0
 
 	case .Kw_Struct:
-		compile_error(c, tok.file, tok.line, "Structs must be declared outside of functions")
+		parse_struct(c)
 		return 0
 	}
 
@@ -1261,7 +1693,9 @@ mark_expr :: proc(c: ^Compiler, e: Expr_Index, stage: Stage) {
 		v := c.vars[ex.var]
 
 		if v.kind == .Builtin {
-			vertex_only := v.builtin == .Position || v.builtin == .Vertex_ID || v.builtin == .Instance_ID
+			vertex_only := v.builtin == .Position ||
+			               v.builtin == .Vertex_ID ||
+			               v.builtin == .Instance_ID
 
 			if vertex_only != (stage == .Vertex) {
 				compile_error(c, ex.file, ex.line, "'%s' cannot be used in this stage", v.name)
@@ -1307,7 +1741,13 @@ mark_func :: proc(c: ^Compiler, fi: Func_Index, stage: Stage, file: u16, line: i
 	f := c.funcs[fi]
 
 	if stage in f.visiting {
-		compile_error(c, file, line, "'%s' ends up calling itself, recursion is not allowed", f.name)
+		compile_error(
+			c,
+			file,
+			line,
+			"'%s' ends up calling itself, recursion is not allowed",
+			f.name,
+		)
 		return
 	}
 
@@ -1321,7 +1761,15 @@ mark_func :: proc(c: ^Compiler, fi: Func_Index, stage: Stage, file: u16, line: i
 	}
 
 	if f.fragment_only && stage == .Vertex {
-		compile_error(c, f.fragment_only_file, f.fragment_only_line, "'%s' only works in the fragment stage, but the function '%s' is used by the vertex stage", f.fragment_only_what, f.name)
+		compile_error(
+			c,
+			f.fragment_only_file,
+			f.fragment_only_line,
+			"'%s' only works in the fragment stage, but the function '%s' is used by the vertex " +
+			"stage",
+			f.fragment_only_what,
+			f.name,
+		)
 		return
 	}
 
@@ -1332,11 +1780,15 @@ mark_func :: proc(c: ^Compiler, fi: Func_Index, stage: Stage, file: u16, line: i
 }
 
 finish_program :: proc(c: ^Compiler) {
-	last := c.tokens[len(c.tokens) - 1]
-
 	for stage in ([2]Stage { .Vertex, .Fragment }) {
 		if c.main_funcs[stage] == 0 {
-			compile_error(c, 0, last.line, "The %s stage has no 'void main()'. Put it after %s", stage == .Vertex ? "vertex" : "fragment", stage == .Vertex ? "#vertex" : "#fragment")
+			compile_error(
+				c,
+				stage == .Vertex ? 0 : 1,
+				1,
+				"The %s shader has no 'void main()'",
+				stage == .Vertex ? "vertex" : "fragment",
+			)
 			return
 		}
 
@@ -1348,7 +1800,12 @@ finish_program :: proc(c: ^Compiler) {
 	}
 
 	if c.frag_output == 0 {
-		compile_error(c, 0, last.line, "The fragment stage has no output. Declare one such as 'out vec4 final_color;'")
+		compile_error(
+			c,
+			1,
+			1,
+			"The fragment shader has no output. Declare one such as 'out vec4 final_color;'",
+		)
 		return
 	}
 
@@ -1372,7 +1829,13 @@ finish_program :: proc(c: ^Compiler) {
 		}
 
 		if v.location >= 32 || int(v.location) in used_locations {
-			compile_error(c, v.file, v.line, "The location of '%s' is already used or too large", v.name)
+			compile_error(
+				c,
+				v.file,
+				v.line,
+				"The location of '%s' is already used or too large",
+				v.name,
+			)
 			return
 		}
 

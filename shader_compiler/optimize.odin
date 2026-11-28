@@ -1,3 +1,5 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 import "core:math"
@@ -32,7 +34,13 @@ opt_const :: proc(c: ^Compiler, e: Expr_Index, vals: ^[4]Const_Scalar) -> (count
 	return int(ty.size), true
 }
 
-opt_make :: proc(c: ^Compiler, type: Type_Index, vals: []Const_Scalar, file: u16, line: i32) -> Expr_Index {
+opt_make :: proc(
+	c: ^Compiler,
+	type: Type_Index,
+	vals: []Const_Scalar,
+	file: u16,
+	line: i32,
+) -> Expr_Index {
 	if len(vals) == 1 {
 		return new_literal(c, type, vals[0].ival, vals[0].fval, file, line)
 	}
@@ -145,7 +153,13 @@ opt_binary :: proc(c: ^Compiler, e: Expr_Index) -> Expr_Index {
 	vals: [4]Const_Scalar
 
 	for i in 0..<n {
-		folded, ok := fold_binary(c, ex.op, opt_component(c, ex.a, na == 1 ? 0 : i), opt_component(c, ex.b, nb == 1 ? 0 : i), part)
+		folded, ok := fold_binary(
+			c,
+			ex.op,
+			opt_component(c, ex.a, na == 1 ? 0 : i),
+			opt_component(c, ex.b, nb == 1 ? 0 : i),
+			part,
+		)
 
 		if !ok {
 			return e
@@ -328,7 +342,9 @@ opt_expr :: proc(c: ^Compiler, e: Expr_Index) -> Expr_Index {
 		if base.kind == .Var && const_root {
 			init := c.exprs[c.vars[base.var].init]
 
-			if init.kind == .Construct && c.types[init.type].kind == .Array && int(init.args_count) == int(c.types[init.type].len) {
+			if init.kind == .Construct &&
+			   c.types[init.type].kind == .Array &&
+			   int(init.args_count) == int(c.types[init.type].len) {
 				element := c.expr_args[init.args_start + i32(index.ival)]
 
 				if _, ok := opt_const(c, element, &vals); ok {
@@ -440,7 +456,13 @@ opt_stmts :: proc(c: ^Compiler, first: Stmt_Index) {
 
 		if st.kind == .If && c.exprs[st.expr].kind == .Literal {
 			taken := c.exprs[st.expr].ival != 0 ? st.body : st.else_body
-			st = Stmt { kind = .Block, first = taken, next = st.next, file = st.file, line = st.line }
+			st = Stmt {
+				kind = .Block,
+				first = taken,
+				next = st.next,
+				file = st.file,
+				line = st.line,
+			}
 		}
 
 		if st.kind == .For {

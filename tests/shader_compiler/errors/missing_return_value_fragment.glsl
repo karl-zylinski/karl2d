@@ -1,0 +1,16 @@
+uniform mat4 view_projection;
+uniform sampler2D tex;
+uniform vec4 tint = vec4(1.0);
+
+in vec2 uv;
+
+out vec4 final_color;
+
+float luminance(vec3 c) {
+	float l = dot(c, vec3(0.299, 0.587, 0.114));
+	return;
+}
+
+void main() {
+	final_color = vec4(luminance(texture(tex, uv).rgb));
+}

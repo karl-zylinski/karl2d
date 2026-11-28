@@ -22,8 +22,6 @@ RENDER_BACKEND_VULKAN :: Render_Backend_Interface {
 	set_vsync = vk_set_vsync,
 	draw = vk_draw,
 	resize_swapchain = vk_resize_swapchain,
-	get_swapchain_width = vk_get_swapchain_width,
-	get_swapchain_height = vk_get_swapchain_height,
 	create_texture = vk_create_texture,
 	load_texture = vk_load_texture,
 	update_texture = vk_update_texture,
@@ -897,14 +895,6 @@ vk_resize_swapchain :: proc(s: ^VK_State, w, h: int) {
 	vk_create_swapchain(s)
 }
 
-vk_get_swapchain_width :: proc(s: ^VK_State) -> int {
-	return s.width
-}
-
-vk_get_swapchain_height :: proc(s: ^VK_State) -> int {
-	return s.height
-}
-
 vk_begin_rendering :: proc(cmd: vk.CommandBuffer, view: vk.ImageView, width: int, height: int) {
 	attachment := vk.RenderingAttachmentInfo {
 		sType = .RENDERING_ATTACHMENT_INFO,
@@ -1463,16 +1453,16 @@ vk_create_shader_module :: proc(s: ^VK_State, code: []u8) -> (vk.ShaderModule, b
 
 vk_load_shader :: proc(
 	s: ^VK_State,
-	compiled: sc.Compiled_Shader_View,
+	csi: sc.Compiled_Shader_Info,
 	inputs: []Shader_Input,
 ) -> (
 	_handle: Shader_Handle,
 	_ok: bool,
 ) {
-	code := compiled.code[.SPIRV]
+	code := csi.code[.SPIRV]
 	shd := VK_Shader {
-		constants_size = compiled.constants_size,
-		num_textures = compiled.num_textures,
+		constants_size = csi.constants_size,
+		num_textures = csi.num_textures,
 	}
 
 	vm_ok, fm_ok: bool
@@ -1489,10 +1479,10 @@ vk_load_shader :: proc(
 		return
 	}
 
-	bindings := make([]vk.DescriptorSetLayoutBinding, 1 + compiled.num_textures, frame_allocator)
+	bindings := make([]vk.DescriptorSetLayoutBinding, 1 + csi.num_textures, frame_allocator)
 	num_bindings := 0
 
-	if compiled.constants_size > 0 {
+	if csi.constants_size > 0 {
 		bindings[num_bindings] = {
 			binding = 0,
 			descriptorType = .UNIFORM_BUFFER,
@@ -1503,7 +1493,7 @@ vk_load_shader :: proc(
 		num_bindings += 1
 	}
 
-	for t_idx in 0..<compiled.num_textures {
+	for t_idx in 0..<csi.num_textures {
 		bindings[num_bindings] = {
 			binding = u32(1 + t_idx),
 			descriptorType = .COMBINED_IMAGE_SAMPLER,

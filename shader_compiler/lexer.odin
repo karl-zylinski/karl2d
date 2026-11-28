@@ -1,6 +1,9 @@
+#+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 
 Token_Kind :: enum u8 {
@@ -142,7 +145,15 @@ substitute_macro :: proc(c: ^Compiler, macro: Macro, args: []Token, at: Token) -
 	}
 
 	if len(arg_starts) != len(macro.params) {
-		compile_error(c, at.file, at.line, "The macro '%s' takes %d arguments but got %d", macro.name, len(macro.params), len(arg_starts))
+		compile_error(
+			c,
+			at.file,
+			at.line,
+			"The macro '%s' takes %d arguments but got %d",
+			macro.name,
+			len(macro.params),
+			len(arg_starts),
+		)
 		return nil
 	}
 
@@ -203,7 +214,12 @@ expand_tokens :: proc(c: ^Compiler, tokens: []Token, at: Token, depth: int) {
 			}
 
 			if open == 0 {
-				expand_tokens(c, substitute_macro(c, c.macros[m], tokens[i + 2:end - 1], at), at, depth + 1)
+				expand_tokens(
+					c,
+					substitute_macro(c, c.macros[m], tokens[i + 2:end - 1], at),
+					at,
+					depth + 1,
+				)
 				i = end
 				continue
 			}
@@ -351,6 +367,8 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 	open_conditions := 0
 	skip_depth := 0
 	skip_can_resume := false
+	condition_start := -1
+	condition_line := i32(0)
 
 	for i <= n {
 		if c.failed {
@@ -369,6 +387,24 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				c.macros[define_macro].ready = true
 				resize(&c.tokens, define_start)
 				define_macro = -1
+			}
+
+			if condition_start != -1 {
+				condition_true := eval_condition(
+					c,
+					c.tokens[condition_start:],
+					file,
+					condition_line,
+				)
+				resize(&c.tokens, condition_start)
+				condition_start = -1
+
+				if condition_true {
+					open_conditions += 1
+				} else {
+					skip_depth = 1
+					skip_can_resume = true
+				}
 			}
 
 			continue
@@ -443,8 +479,17 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 
 			if skip_depth > 0 {
 				switch directive {
-				case "ifdef", "ifndef":
+				case "ifdef", "ifndef", "if":
 					skip_depth += 1
+
+				case "elif":
+					if skip_depth == 1 && skip_can_resume {
+						skip_depth = 0
+						condition_start = len(c.tokens)
+						condition_line = line
+						line_has_token = true
+						continue
+					}
 
 				case "else":
 					if skip_depth == 1 && skip_can_resume {
@@ -523,7 +568,13 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 						}
 
 						if i == param_start {
-							compile_error(c, file, line, "The parameters of the macro '%s' are not valid", name)
+							compile_error(
+								c,
+								file,
+								line,
+								"The parameters of the macro '%s' are not valid",
+								name,
+							)
 							return
 						}
 
@@ -531,7 +582,13 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 					}
 
 					if i >= n || src[i] != ')' {
-						compile_error(c, file, line, "The parameters of the macro '%s' are missing a ')'", name)
+						compile_error(
+							c,
+							file,
+							line,
+							"The parameters of the macro '%s' are missing a ')'",
+							name,
+						)
 						return
 					}
 
@@ -545,9 +602,35 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				line_has_token = true
 				continue
 
+			case "if":
+				condition_start = len(c.tokens)
+				condition_line = line
+				line_has_token = true
+				continue
+
+			case "elif":
+				if open_conditions == 0 {
+					compile_error(c, file, line, "#elif without #if")
+					return
+				}
+
+				open_conditions -= 1
+				skip_depth = 1
+				skip_can_resume = false
+
+			case "error":
+				message_start := i
+
+				for i < n && src[i] != '\n' && src[i] != '\r' {
+					i += 1
+				}
+
+				compile_error(c, file, line, "#error%s", string(src[message_start:i]))
+				return
+
 			case "else":
 				if open_conditions == 0 {
-					compile_error(c, file, line, "#else without #ifdef")
+					compile_error(c, file, line, "#else without #if")
 					return
 				}
 
@@ -557,27 +640,11 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 
 			case "endif":
 				if open_conditions == 0 {
-					compile_error(c, file, line, "#endif without #ifdef")
+					compile_error(c, file, line, "#endif without #if")
 					return
 				}
 
 				open_conditions -= 1
-
-			case "vertex":
-				if file_idx != 0 {
-					compile_error(c, file, line, "#vertex is not allowed in an included file")
-					return
-				}
-
-				append(&c.tokens, Token { kind = .Stage_Vertex, file = file, line = line })
-
-			case "fragment":
-				if file_idx != 0 {
-					compile_error(c, file, line, "#fragment is not allowed in an included file")
-					return
-				}
-
-				append(&c.tokens, Token { kind = .Stage_Fragment, file = file, line = line })
 
 			case "include":
 				for i < n && (src[i] == ' ' || src[i] == '\t') {
@@ -604,10 +671,26 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				lex_include(c, file_idx, line, string(src[path_start:i]))
 				i += 1
 
-			case "version", "extension":
+			case "extension", "pragma":
 
-			case "if", "elif", "pragma", "error", "line":
-				compile_error(c, file, line, "#%s is not supported. The directives are #include, #vertex, #fragment, #define, #undef, #ifdef, #ifndef, #else and #endif", directive)
+			case "version":
+				compile_error(
+					c,
+					file,
+					line,
+					"Remove the #version line. The compiler adds its own for each backend",
+				)
+				return
+
+			case "line":
+				compile_error(
+					c,
+					file,
+					line,
+					"#%s is not supported. The directives are #include, #define, #undef, #if, " +
+					"#ifdef, #ifndef, #elif, #else, #endif and #error",
+					directive,
+				)
 				return
 
 			case:
@@ -635,8 +718,26 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 
 			text := string(src[start:i])
 			known := find_known_name(text, hash)
-			token := Token { kind = known == 0 ? .Ident : known_names[known].kind, known = known, file = file, line = line, text = text }
+			token := Token {
+				kind = known == 0 ? .Ident : known_names[known].kind,
+				known = known,
+				file = file,
+				line = line,
+				text = text,
+			}
 			macro := len(c.macros) > 0 && token.kind == .Ident ? find_macro(c, text) : -1
+
+			if macro != -1 && condition_start != -1 {
+				count := len(c.tokens)
+
+				if count > condition_start && c.tokens[count - 1].text == "defined" {
+					macro = -1
+				} else if count > condition_start + 1 &&
+				          c.tokens[count - 1].kind == .LParen &&
+				          c.tokens[count - 2].text == "defined" {
+					macro = -1
+				}
+			}
 
 			if macro == -1 {
 				append(&c.tokens, token)
@@ -650,7 +751,13 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 
 			after := i
 
-			for after < n && (src[after] == ' ' || src[after] == '\t' || src[after] == '\r' || src[after] == '\n') {
+			for after < n {
+				next_char := src[after]
+
+				if next_char != ' ' && next_char != '\t' && next_char != '\r' && next_char != '\n' {
+					break
+				}
+
 				after += 1
 			}
 
@@ -863,7 +970,10 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 			return
 		}
 
-		append(&c.tokens, Token { kind = kind, file = file, line = line, text = string(src[i:i + length]) })
+		append(
+			&c.tokens,
+			Token { kind = kind, file = file, line = line, text = string(src[i:i + length]) },
+		)
 		i += length
 
 		if len(calls) == 0 {
@@ -890,7 +1000,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 	}
 
 	if open_conditions > 0 || skip_depth > 0 {
-		compile_error(c, file, line, "An #ifdef or #ifndef is missing its #endif")
+		compile_error(c, file, line, "An #if, #ifdef or #ifndef is missing its #endif")
 	}
 }
 
@@ -918,7 +1028,10 @@ lex_include :: proc(c: ^Compiler, from_file: int, line: i32, path: string) {
 			continue
 		}
 
-		if part == ".." && len(parts) > 0 && parts[len(parts) - 1] != ".." && parts[len(parts) - 1] != "" {
+		if part == ".." &&
+		   len(parts) > 0 &&
+		   parts[len(parts) - 1] != ".." &&
+		   parts[len(parts) - 1] != "" {
 			pop(&parts)
 			continue
 		}
@@ -928,18 +1041,32 @@ lex_include :: proc(c: ^Compiler, from_file: int, line: i32, path: string) {
 
 	full_path := strings.join(parts[:], "/", c.allocator)
 
-	for f in c.files {
-		if f.name == full_path {
+	for &f, f_idx in c.files {
+		if f.name != full_path {
+			continue
+		}
+
+		if f.included {
 			return
 		}
-	}
 
-	if c.load_include == nil {
-		compile_error(c, u16(from_file), line, "Cannot #include \"%s\": no load_include procedure was supplied", path)
+		f.included = true
+		lex_file(c, f_idx)
 		return
 	}
 
-	data, data_ok := c.load_include(full_path)
+	if c.load_include == nil {
+		compile_error(
+			c,
+			u16(from_file),
+			line,
+			"Cannot #include \"%s\": no load_include procedure was supplied",
+			path,
+		)
+		return
+	}
+
+	data, data_ok := c.load_include(full_path, c.allocator)
 
 	if !data_ok {
 		compile_error(c, u16(from_file), line, "Cannot read included file \"%s\"", full_path)
@@ -951,6 +1078,229 @@ lex_include :: proc(c: ^Compiler, from_file: int, line: i32, path: string) {
 		return
 	}
 
-	append(&c.files, Source_File { name = full_path, source = data })
+	append(&c.files, Source_File { name = full_path, source = data, included = true })
 	lex_file(c, len(c.files) - 1)
+}
+
+Condition_Parser :: struct {
+	c: ^Compiler,
+	tokens: []Token,
+	pos: int,
+	file: u16,
+	line: i32,
+}
+
+eval_condition :: proc(c: ^Compiler, tokens: []Token, file: u16, line: i32) -> bool {
+	p := Condition_Parser { c = c, tokens = tokens, file = file, line = line }
+	value := condition_expr(&p, 0)
+
+	if !c.failed && p.pos < len(tokens) {
+		compile_error(
+			c,
+			file,
+			line,
+			"Unexpected '%s' in the condition of #if or #elif",
+			tokens[p.pos].text,
+		)
+	}
+
+	return value != 0
+}
+
+condition_primary :: proc(p: ^Condition_Parser) -> i64 {
+	if p.c.failed {
+		return 0
+	}
+
+	if p.pos >= len(p.tokens) {
+		compile_error(p.c, p.file, p.line, "The condition of #if or #elif is incomplete")
+		return 0
+	}
+
+	tok := p.tokens[p.pos]
+	p.pos += 1
+
+	#partial switch tok.kind {
+	case .Int_Lit, .Uint_Lit:
+		value: u64
+		value_ok: bool
+
+		if len(tok.text) > 2 && (tok.text[1] == 'x' || tok.text[1] == 'X') {
+			value, value_ok = strconv.parse_u64_of_base(tok.text[2:], 16)
+		} else if len(tok.text) > 1 && tok.text[0] == '0' {
+			value, value_ok = strconv.parse_u64_of_base(tok.text[1:], 8)
+		} else {
+			value, value_ok = strconv.parse_u64_of_base(tok.text, 10)
+		}
+
+		if !value_ok {
+			compile_error(p.c, p.file, p.line, "'%s' is not a valid integer", tok.text)
+			return 0
+		}
+
+		return i64(value)
+
+	case .Kw_True:
+		return 1
+
+	case .Kw_False:
+		return 0
+
+	case .Not:
+		return condition_primary(p) == 0 ? 1 : 0
+
+	case .Minus:
+		return -condition_primary(p)
+
+	case .Plus:
+		return condition_primary(p)
+
+	case .Tilde:
+		return ~condition_primary(p)
+
+	case .LParen:
+		value := condition_expr(p, 0)
+
+		if p.c.failed {
+			return 0
+		}
+
+		if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != .RParen {
+			compile_error(p.c, p.file, p.line, "The condition of #if or #elif is missing a ')'")
+			return 0
+		}
+
+		p.pos += 1
+		return value
+
+	case .Ident:
+		if tok.text != "defined" {
+			return 0
+		}
+
+		has_paren := p.pos < len(p.tokens) && p.tokens[p.pos].kind == .LParen
+
+		if has_paren {
+			p.pos += 1
+		}
+
+		if p.pos >= len(p.tokens) ||
+		   p.tokens[p.pos].text == "" ||
+		   !is_ident_start(p.tokens[p.pos].text[0]) {
+			compile_error(p.c, p.file, p.line, "Expected a name after 'defined'")
+			return 0
+		}
+
+		name := p.tokens[p.pos].text
+		p.pos += 1
+
+		if has_paren {
+			if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != .RParen {
+				compile_error(p.c, p.file, p.line, "'defined(%s' is missing a ')'", name)
+				return 0
+			}
+
+			p.pos += 1
+		}
+
+		return find_macro(p.c, name) != -1 ? 1 : 0
+	}
+
+	compile_error(p.c, p.file, p.line, "Unexpected '%s' in the condition of #if or #elif", tok.text)
+	return 0
+}
+
+condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
+	left := condition_primary(p)
+
+	for !p.c.failed && p.pos < len(p.tokens) {
+		op := p.tokens[p.pos].kind
+		precedence := 0
+
+		#partial switch op {
+		case .Question: precedence = 1
+		case .Or_Or: precedence = 2
+		case .And_And: precedence = 3
+		case .Pipe: precedence = 4
+		case .Caret: precedence = 5
+		case .Amp: precedence = 6
+		case .Eq_Eq, .Not_Eq: precedence = 7
+		case .Lt, .Gt, .Le, .Ge: precedence = 8
+		case .Shl, .Shr: precedence = 9
+		case .Plus, .Minus: precedence = 10
+		case .Star, .Slash, .Percent: precedence = 11
+		}
+
+		if precedence == 0 {
+			break
+		}
+
+		if precedence < min_precedence {
+			break
+		}
+
+		p.pos += 1
+
+		if op == .Question {
+			when_true := condition_expr(p, 0)
+
+			if p.c.failed {
+				return 0
+			}
+
+			if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != .Colon {
+				compile_error(
+					p.c,
+					p.file,
+					p.line,
+					"The condition of #if or #elif has a '?' without a ':'",
+				)
+				return 0
+			}
+
+			p.pos += 1
+			when_false := condition_expr(p, 1)
+			left = left != 0 ? when_true : when_false
+			continue
+		}
+
+		right := condition_expr(p, precedence + 1)
+
+		if p.c.failed {
+			return 0
+		}
+
+		#partial switch op {
+		case .Or_Or: left = left != 0 || right != 0 ? 1 : 0
+		case .And_And: left = left != 0 && right != 0 ? 1 : 0
+		case .Pipe: left |= right
+		case .Caret: left ~= right
+		case .Amp: left &= right
+		case .Eq_Eq: left = left == right ? 1 : 0
+		case .Not_Eq: left = left != right ? 1 : 0
+		case .Lt: left = left < right ? 1 : 0
+		case .Gt: left = left > right ? 1 : 0
+		case .Le: left = left <= right ? 1 : 0
+		case .Ge: left = left >= right ? 1 : 0
+		case .Shl: left <<= u64(right & 63)
+		case .Shr: left >>= u64(right & 63)
+		case .Plus: left += right
+		case .Minus: left -= right
+		case .Star: left *= right
+
+		case .Slash, .Percent:
+			if right == 0 {
+				compile_error(p.c, p.file, p.line, "The condition of #if or #elif divides by zero")
+				return 0
+			}
+
+			if op == .Slash {
+				left /= right
+			} else {
+				left %= right
+			}
+		}
+	}
+
+	return left
 }
