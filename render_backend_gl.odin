@@ -275,10 +275,10 @@ gl_draw :: proc(s: ^GL_State, vertex_buffer: []u8, draw_calls: []Draw_Call) {
 		}
 
 		if gl_shd.frag_coord_flip_loc >= 0 {
-			flip := [2]f32 { 1, 0 }
+			flip := [2]f32 { -1, f32(s.height) }
 
-			if call.render_target == RENDER_TARGET_NONE {
-				flip = { -1, f32(s.height) }
+			if flip_rt := hm.get(&s.render_targets, call.render_target); flip_rt != nil {
+				flip.y = f32(flip_rt.height)
 			}
 
 			if flip != gl_shd.frag_coord_flip {

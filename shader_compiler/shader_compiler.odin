@@ -73,9 +73,13 @@ Expr :: struct {
 	var: Var_Index,
 	func: Func_Index,
 	field: i32,
+	depth: u16,
 	ival: i64,
 	fval: f64,
 }
+
+MAX_NESTING :: 256
+MAX_EXPR_DEPTH :: 1000
 
 Stmt_Kind :: enum u8 {
 	None,
@@ -214,6 +218,7 @@ Compiler :: struct {
 	cur_func: Func_Index,
 	loop_depth: int,
 	switch_depth: int,
+	nesting: int,
 	uses_frag_coord_flip: bool,
 	main_funcs: [Stage]Func_Index,
 	uniforms: [dynamic]Var_Index,
@@ -404,5 +409,10 @@ compile :: proc(
 	}
 
 	bytes := serialize_compiled_shader(c, code, allocator)
+
+	if c.failed {
+		return nil, c.error, false
+	}
+
 	return Compiled_Shader(bytes), {}, true
 }

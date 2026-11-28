@@ -59,6 +59,25 @@ expect :: proc(c: ^Compiler, kind: Token_Kind, what: string) -> Token {
 }
 
 new_expr :: proc(c: ^Compiler, e: Expr) -> Expr_Index {
+	e := e
+	depth := max(c.exprs[e.a].depth, c.exprs[e.b].depth, c.exprs[e.c].depth)
+
+	for i in 0..<e.args_count {
+		depth = max(depth, c.exprs[c.expr_args[e.args_start + i]].depth)
+	}
+
+	e.depth = depth + 1
+
+	if e.depth > MAX_EXPR_DEPTH {
+		compile_error(
+			c,
+			e.file,
+			e.line,
+			"The expression is too long. Split it into several statements",
+		)
+		return 0
+	}
+
 	append(&c.exprs, e)
 	return Expr_Index(len(c.exprs) - 1)
 }
@@ -873,6 +892,21 @@ parse_binary :: proc(c: ^Compiler, min_precedence: int) -> Expr_Index {
 }
 
 parse_unary :: proc(c: ^Compiler) -> Expr_Index {
+	c.nesting += 1
+	defer c.nesting -= 1
+
+	if c.nesting > MAX_NESTING {
+		compile_error(
+			c,
+			c.tokens[c.tok].file,
+			c.tokens[c.tok].line,
+			"The code is nested too deeply, the limit is %d levels",
+			MAX_NESTING,
+		)
+		c.tok = len(c.tokens) - 1
+		return 0
+	}
+
 	k := peek(c)
 
 	if k != .Minus && k != .Plus && k != .Not && k != .Tilde && k != .Inc && k != .Dec {
@@ -1312,7 +1346,7 @@ parse_primary :: proc(c: ^Compiler) -> Expr_Index {
 		v := lookup_var(c, tok)
 
 		if peek(c) == .LParen {
-			if v != 0 && c.vars[v].kind != .Global && c.vars[v].kind != .Uniform {
+			if v != 0 {
 				compile_error(
 					c,
 					tok.file,
@@ -1331,6 +1365,11 @@ parse_primary :: proc(c: ^Compiler) -> Expr_Index {
 		if v == 0 {
 			if is_unsupported_type_name(tok.text) {
 				compile_error(c, tok.file, tok.line, "The type '%s' is not supported", tok.text)
+				return 0
+			}
+
+			if peek(c) == .Ident {
+				compile_error(c, tok.file, tok.line, "'%s' is not a known type", tok.text)
 				return 0
 			}
 

@@ -82,6 +82,37 @@ opt_splat_value :: proc(c: ^Compiler, e: Expr_Index) -> (value: f64, ok: bool) {
 	return vals[0].fval, true
 }
 
+opt_struct_const :: proc(c: ^Compiler, e: Expr_Index) -> bool {
+	ex := c.exprs[e]
+	ty := c.types[ex.type]
+
+	if ex.kind != .Construct || (ty.kind != .Struct && ty.kind != .Array) {
+		return false
+	}
+
+	expected := ty.kind == .Struct ? len(ty.fields) : int(ty.len)
+
+	if int(ex.args_count) != expected {
+		return false
+	}
+
+	vals: [4]Const_Scalar
+
+	for i in 0..<ex.args_count {
+		arg := c.expr_args[ex.args_start + i]
+
+		if _, ok := opt_const(c, arg, &vals); ok {
+			continue
+		}
+
+		if !opt_struct_const(c, arg) {
+			return false
+		}
+	}
+
+	return true
+}
+
 opt_var_is_const :: proc(c: ^Compiler, vi: Var_Index) -> bool {
 	v := c.vars[vi]
 
@@ -313,6 +344,10 @@ opt_expr :: proc(c: ^Compiler, e: Expr_Index) -> Expr_Index {
 			return init
 		}
 
+		if c.types[c.exprs[init].type].kind == .Struct && opt_struct_const(c, init) {
+			return init
+		}
+
 		return e
 	}
 
@@ -338,6 +373,20 @@ opt_expr :: proc(c: ^Compiler, e: Expr_Index) -> Expr_Index {
 		}
 
 		base := c.exprs[ex.a]
+		base_type := c.types[base.type]
+		limit := base_type.kind == .Array ? int(base_type.len) : int(base_type.size)
+
+		if index.ival < 0 || int(index.ival) >= limit {
+			compile_error(
+				c,
+				ex.file,
+				ex.line,
+				"Index %d is out of range, the size is %d",
+				index.ival,
+				limit,
+			)
+			return e
+		}
 
 		if base.kind == .Var && const_root {
 			init := c.exprs[c.vars[base.var].init]
@@ -355,6 +404,14 @@ opt_expr :: proc(c: ^Compiler, e: Expr_Index) -> Expr_Index {
 
 		ex.a = opt_expr(c, ex.a)
 		c.exprs[e].a = ex.a
+		folded := c.exprs[ex.a]
+
+		if folded.kind == .Construct &&
+		   c.types[folded.type].kind == .Array &&
+		   opt_struct_const(c, ex.a) &&
+		   int(index.ival) < int(folded.args_count) {
+			return c.expr_args[folded.args_start + i32(index.ival)]
+		}
 
 		if count, ok := opt_const(c, ex.a, &vals); ok && int(index.ival) < count {
 			return opt_make(c, ex.type, vals[index.ival:][:1], ex.file, ex.line)
@@ -403,6 +460,13 @@ opt_expr :: proc(c: ^Compiler, e: Expr_Index) -> Expr_Index {
 		if ex.op == .Not && count == 1 {
 			vals[0].ival = 1 - vals[0].ival
 			return opt_make(c, ex.type, vals[:1], ex.file, ex.line)
+		}
+
+	case .Field:
+		base := c.exprs[ex.a]
+
+		if base.kind == .Construct && opt_struct_const(c, ex.a) {
+			return c.expr_args[base.args_start + ex.field]
 		}
 
 	case .Ternary:
@@ -477,6 +541,34 @@ opt_stmts :: proc(c: ^Compiler, first: Stmt_Index) {
 			}
 		}
 
+		if st.kind == .Switch {
+			child := st.first
+			label_open := false
+			last_decl: Var_Index
+
+			for child != 0 {
+				#partial switch c.stmts[child].kind {
+				case .Case, .Default:
+					label_open = true
+					last_decl = 0
+
+				case .Decl:
+					last_decl = c.stmts[child].var
+
+				case .None:
+
+				case:
+					label_open = false
+				}
+
+				child = c.stmts[child].next
+			}
+
+			if label_open && last_decl != 0 {
+				c.vars[last_decl].keep_decl = true
+			}
+		}
+
 		c.stmts[s] = st
 		opt_stmts(c, st.first)
 		opt_stmts(c, st.body)
@@ -505,7 +597,10 @@ optimize_program :: proc(c: ^Compiler) {
 			continue
 		}
 
-		if _, ok := opt_const(c, st.expr, &vals); ok {
+		_, scalar_ok := opt_const(c, st.expr, &vals)
+		struct_ok := c.types[c.exprs[st.expr].type].kind == .Struct && opt_struct_const(c, st.expr)
+
+		if scalar_ok || struct_ok {
 			st.kind = .None
 			st.expr = 0
 		}

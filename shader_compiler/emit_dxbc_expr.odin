@@ -924,6 +924,14 @@ dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 		return dx_atan(g, t, a[0], a[0], false)
 
 	case .Sinh, .Cosh, .Tanh:
+		if ex.builtin == .Tanh {
+			doubled := dx_new(g, DX_MUL, t, a[0], dx_imm_f(2.88539004))
+			grow := dx_new(g, DX_EXP, t, doubled)
+			denom := dx_new(g, DX_ADD, t, grow, dx_imm_f(1))
+			ratio := dx_new(g, DX_DIV, t, dx_imm_f(2), denom)
+			return dx_new(g, DX_ADD, t, dx_imm_f(1), dx_neg(g, ratio))
+		}
+
 		scaled := dx_new(g, DX_MUL, t, a[0], dx_imm_f(1.44269502))
 		grow := dx_new(g, DX_EXP, t, scaled)
 		shrink := dx_new(g, DX_EXP, t, dx_neg(g, scaled))

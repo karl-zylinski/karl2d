@@ -273,6 +273,28 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 			glsl_w(g, "(")
 		}
 
+		if ex.op == .Mod_Assign &&
+		   c.types[ex.type].scalar == .Int &&
+		   expr_is_pure(c, ex.a) &&
+		   expr_is_pure(c, ex.b) {
+			glsl_expr(g, ex.a, false)
+			glsl_w(g, " = (")
+			glsl_expr(g, ex.a, false)
+			glsl_w(g, " - (")
+			glsl_expr(g, ex.a, false)
+			glsl_w(g, " / ")
+			glsl_expr(g, ex.b, false)
+			glsl_w(g, ") * ")
+			glsl_expr(g, ex.b, false)
+			glsl_w(g, ")")
+
+			if !top {
+				glsl_w(g, ")")
+			}
+
+			break
+		}
+
 		glsl_expr(g, ex.a, false)
 		glsl_w(g, " ")
 		glsl_w(g, glsl_op(ex.op))
@@ -293,7 +315,7 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 		glsl_w(g, ")")
 
 	case .Call:
-		glsl_w(g, c.funcs[ex.func].name)
+		glsl_func_name(g, c.funcs[ex.func].name)
 		glsl_args(g, ex)
 
 	case .Builtin_Call:
@@ -526,12 +548,35 @@ glsl_stmts :: proc(g: ^Glsl_Emitter, first: Stmt_Index) {
 	}
 }
 
+glsl_func_name :: proc(g: ^Glsl_Emitter, name: string) {
+	switch name {
+	case "radians", "degrees", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh",
+	     "tanh", "asinh", "acosh", "atanh", "pow", "exp", "log", "exp2", "log2", "sqrt",
+	     "inversesqrt", "abs", "sign", "floor", "trunc", "round", "roundEven", "ceil", "fract",
+	     "mod", "modf", "min", "max", "clamp", "mix", "step", "smoothstep", "isnan", "isinf",
+	     "floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat",
+	     "packSnorm2x16", "unpackSnorm2x16", "packUnorm2x16", "unpackUnorm2x16",
+	     "packHalf2x16", "unpackHalf2x16", "length", "distance", "dot", "cross", "normalize",
+	     "faceforward", "reflect", "refract", "matrixCompMult", "outerProduct", "transpose",
+	     "determinant", "inverse", "lessThan", "lessThanEqual", "greaterThan",
+	     "greaterThanEqual", "equal", "notEqual", "any", "all", "not", "textureSize",
+	     "texture", "textureProj", "textureLod", "textureOffset", "texelFetch",
+	     "texelFetchOffset", "textureProjOffset", "textureLodOffset", "textureProjLod",
+	     "textureProjLodOffset", "textureGrad", "textureGradOffset", "textureProjGrad",
+	     "textureProjGradOffset", "dFdx", "dFdy", "fwidth", "noise1", "noise2", "noise3",
+	     "noise4", "EmitVertex", "EndPrimitive", "ftransform":
+		glsl_w(g, "karl2d_user_")
+	}
+
+	glsl_w(g, name)
+}
+
 glsl_signature :: proc(g: ^Glsl_Emitter, f: Func) {
 	c := g.c
 	glsl_type(g, f.return_type)
 	glsl_array_suffix(g, f.return_type)
 	glsl_w(g, " ")
-	glsl_w(g, f.name)
+	glsl_func_name(g, f.name)
 	glsl_w(g, "(")
 
 	for p, p_idx in f.params {

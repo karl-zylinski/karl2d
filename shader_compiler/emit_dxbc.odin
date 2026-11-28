@@ -1056,9 +1056,23 @@ dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 				root = c.exprs[root.a]
 			}
 
-			from_global := root.kind == .Var && c.vars[root.var].kind == .Global
+			aliased: bool
 
-			if !param.written && !param.dynamic_index && !from_global {
+			if root.kind == .Var {
+				rv := c.vars[root.var]
+				writable_builtin := rv.builtin == .Position || rv.builtin == .Frag_Depth
+				aliased = rv.kind == .Global ||
+					rv.kind == .Output ||
+					(rv.kind == .Builtin && writable_builtin)
+			} else {
+				fresh := value.space == .Temp && value.reg >= arg_mark
+				aliased = !fresh &&
+					value.space != .Imm &&
+					value.space != .Constants &&
+					value.space != .Input
+			}
+
+			if !param.written && !param.dynamic_index && !aliased {
 				for later in args[arg_idx + 1:] {
 					value = dx_keep(g, value, later)
 				}
@@ -1278,7 +1292,21 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		switch v.builtin {
 		case .None:
 		case .Position: value = g.position
-		case .Frag_Coord: value.reg = 0
+		case .Frag_Coord:
+			input := Dx_Value { space = .Input }
+			dx_shape(g, &input, T_VEC4, 0)
+			value = dx_temp(g, T_VEC4)
+			xyz := []u8 { 0, 1, 2 }
+			w := []u8 { 3 }
+			dx_ins(g, DX_MOV, dx_swizzle(g, value, xyz), dx_swizzle(g, input, xyz))
+			dx_ins(
+				g,
+				DX_DIV,
+				dx_swizzle(g, value, w),
+				dx_imm_f(1),
+				dx_swizzle(g, input, w),
+			)
+			g.uses_frag_coord = true
 		case .Vertex_ID: value.reg = vertex_id_register
 		case .Instance_ID: value.reg = instance_id_register
 		case .Front_Facing: value.reg = front_facing_register

@@ -105,12 +105,6 @@ Macro :: struct {
 	body: []Token,
 }
 
-Macro_Call :: struct {
-	macro: Macro,
-	start: int,
-	depth: int,
-}
-
 find_macro :: proc(c: ^Compiler, name: string) -> int {
 	for m, m_idx in c.macros {
 		if m.ready && m.name == name {
@@ -121,7 +115,15 @@ find_macro :: proc(c: ^Compiler, name: string) -> int {
 	return -1
 }
 
-substitute_macro :: proc(c: ^Compiler, macro: Macro, args: []Token, at: Token) -> []Token {
+substitute_macro :: proc(
+	c: ^Compiler,
+	macro: Macro,
+	args: []Token,
+	at: Token,
+	active: ^[dynamic]string,
+	condition_start: int,
+	nesting: int,
+) -> ([]Token, []bool) {
 	arg_starts := make([dynamic]int, 0, 8, c.allocator)
 	arg_ends := make([dynamic]int, 0, 8, c.allocator)
 	depth := 0
@@ -154,10 +156,32 @@ substitute_macro :: proc(c: ^Compiler, macro: Macro, args: []Token, at: Token) -
 			len(macro.params),
 			len(arg_starts),
 		)
-		return nil
+		return nil, nil
+	}
+
+	expanded_args := make([][]Token, len(arg_starts), c.allocator)
+
+	for &expanded, arg_idx in expanded_args {
+		mark := len(c.tokens)
+		expand_tokens(
+			c,
+			args[arg_starts[arg_idx]:arg_ends[arg_idx]],
+			nil,
+			at,
+			active,
+			condition_start == -1 ? -1 : mark,
+			nesting + 1,
+		)
+		expanded = slice.clone(c.tokens[mark:], c.allocator)
+		resize(&c.tokens, mark)
+
+		if c.failed {
+			return nil, nil
+		}
 	}
 
 	result := make([dynamic]Token, 0, len(macro.body) + len(args), c.allocator)
+	verbatim := make([dynamic]bool, 0, len(macro.body) + len(args), c.allocator)
 
 	for t in macro.body {
 		param := -1
@@ -173,17 +197,30 @@ substitute_macro :: proc(c: ^Compiler, macro: Macro, args: []Token, at: Token) -
 
 		if param == -1 {
 			append(&result, t)
+			append(&verbatim, false)
 		} else {
-			append(&result, ..args[arg_starts[param]:arg_ends[param]])
+			append(&result, ..expanded_args[param])
+
+			for _ in expanded_args[param] {
+				append(&verbatim, true)
+			}
 		}
 	}
 
-	return result[:]
+	return result[:], verbatim[:]
 }
 
-expand_tokens :: proc(c: ^Compiler, tokens: []Token, at: Token, depth: int) {
-	if depth > 32 {
-		compile_error(c, at.file, at.line, "A macro expands to itself without end")
+expand_tokens :: proc(
+	c: ^Compiler,
+	tokens: []Token,
+	verbatim: []bool,
+	at: Token,
+	active: ^[dynamic]string,
+	condition_start: int,
+	depth: int,
+) {
+	if depth > 256 {
+		compile_error(c, at.file, at.line, "Macros are nested too deeply")
 		return
 	}
 
@@ -193,8 +230,30 @@ expand_tokens :: proc(c: ^Compiler, tokens: []Token, at: Token, depth: int) {
 		t := tokens[i]
 		m := t.kind == .Ident ? find_macro(c, t.text) : -1
 
+		if m != -1 && slice.contains(active[:], t.text) {
+			m = -1
+		}
+
+		if m != -1 && verbatim != nil && verbatim[i] && !c.macros[m].is_function {
+			m = -1
+		}
+
+		if m != -1 && condition_start != -1 {
+			count := len(c.tokens)
+
+			if count > condition_start && c.tokens[count - 1].text == "defined" {
+				m = -1
+			} else if count > condition_start + 1 &&
+			          c.tokens[count - 1].kind == .LParen &&
+			          c.tokens[count - 2].text == "defined" {
+				m = -1
+			}
+		}
+
 		if m != -1 && !c.macros[m].is_function {
-			expand_tokens(c, c.macros[m].body, at, depth + 1)
+			append(active, t.text)
+			expand_tokens(c, c.macros[m].body, nil, at, active, condition_start, depth + 1)
+			pop(active)
 			i += 1
 			continue
 		}
@@ -214,12 +273,24 @@ expand_tokens :: proc(c: ^Compiler, tokens: []Token, at: Token, depth: int) {
 			}
 
 			if open == 0 {
-				expand_tokens(
+				macro := c.macros[m]
+				body, body_verbatim := substitute_macro(
 					c,
-					substitute_macro(c, c.macros[m], tokens[i + 2:end - 1], at),
+					macro,
+					tokens[i + 2:end - 1],
 					at,
-					depth + 1,
+					active,
+					condition_start,
+					depth,
 				)
+
+				if c.failed {
+					return
+				}
+
+				append(active, macro.name)
+				expand_tokens(c, body, body_verbatim, at, active, condition_start, depth + 1)
+				pop(active)
 				i = end
 				continue
 			}
@@ -361,7 +432,9 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 	i := 0
 	n := len(src)
 	line_has_token := false
-	calls := make([dynamic]Macro_Call, 0, 4, c.allocator)
+	active := make([dynamic]string, 0, 8, c.allocator)
+	call_start := -1
+	call_depth := 0
 	define_macro := -1
 	define_start := 0
 	open_conditions := 0
@@ -390,6 +463,17 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 			}
 
 			if condition_start != -1 {
+				if call_start >= condition_start {
+					compile_error(
+						c,
+						file,
+						condition_line,
+						"The macro call '%s' in #if or #elif is missing a ')'",
+						c.tokens[call_start].text,
+					)
+					return
+				}
+
 				condition_true := eval_condition(
 					c,
 					c.tokens[condition_start:],
@@ -725,7 +809,13 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				line = line,
 				text = text,
 			}
-			macro := len(c.macros) > 0 && token.kind == .Ident ? find_macro(c, text) : -1
+			macro := -1
+			collecting := call_start != -1 &&
+			              (condition_start == -1 || call_start >= condition_start)
+
+			if len(c.macros) > 0 && token.kind == .Ident && define_macro == -1 && !collecting {
+				macro = find_macro(c, text)
+			}
 
 			if macro != -1 && condition_start != -1 {
 				count := len(c.tokens)
@@ -745,7 +835,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 			}
 
 			if !c.macros[macro].is_function {
-				expand_tokens(c, c.macros[macro].body, token, 0)
+				expand_tokens(c, { token }, nil, token, &active, condition_start, 0)
 				continue
 			}
 
@@ -753,6 +843,10 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 
 			for after < n {
 				next_char := src[after]
+
+				if next_char == '\n' && condition_start != -1 {
+					break
+				}
 
 				if next_char != ' ' && next_char != '\t' && next_char != '\r' && next_char != '\n' {
 					break
@@ -764,7 +858,8 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 			append(&c.tokens, token)
 
 			if after < n && src[after] == '(' {
-				append(&calls, Macro_Call { macro = c.macros[macro], start = len(c.tokens) - 1 })
+				call_start = len(c.tokens) - 1
+				call_depth = 0
 			}
 
 			continue
@@ -976,27 +1071,28 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 		)
 		i += length
 
-		if len(calls) == 0 {
+		if call_start == -1 || define_macro != -1 {
 			continue
 		}
 
-		call := &calls[len(calls) - 1]
+		if condition_start != -1 && call_start < condition_start {
+			continue
+		}
 
 		if kind == .LParen {
-			call.depth += 1
+			call_depth += 1
 		} else if kind == .RParen {
-			call.depth -= 1
+			call_depth -= 1
 		}
 
-		if call.depth > 0 {
+		if call_depth > 0 {
 			continue
 		}
 
-		name := c.tokens[call.start]
-		args := slice.clone(c.tokens[call.start + 2:len(c.tokens) - 1], c.allocator)
-		resize(&c.tokens, call.start)
-		expand_tokens(c, substitute_macro(c, call.macro, args, name), name, 0)
-		pop(&calls)
+		call := slice.clone(c.tokens[call_start:], c.allocator)
+		resize(&c.tokens, call_start)
+		call_start = -1
+		expand_tokens(c, call, nil, call[0], &active, condition_start, 0)
 	}
 
 	if open_conditions > 0 || skip_depth > 0 {
@@ -1088,6 +1184,7 @@ Condition_Parser :: struct {
 	pos: int,
 	file: u16,
 	line: i32,
+	unevaluated: int,
 }
 
 eval_condition :: proc(c: ^Compiler, tokens: []Token, file: u16, line: i32) -> bool {
@@ -1242,7 +1339,15 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 		p.pos += 1
 
 		if op == .Question {
+			if left == 0 {
+				p.unevaluated += 1
+			}
+
 			when_true := condition_expr(p, 0)
+
+			if left == 0 {
+				p.unevaluated -= 1
+			}
 
 			if p.c.failed {
 				return 0
@@ -1259,12 +1364,32 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 			}
 
 			p.pos += 1
+
+			if left != 0 {
+				p.unevaluated += 1
+			}
+
 			when_false := condition_expr(p, 1)
+
+			if left != 0 {
+				p.unevaluated -= 1
+			}
+
 			left = left != 0 ? when_true : when_false
 			continue
 		}
 
+		short_circuit := (op == .Or_Or && left != 0) || (op == .And_And && left == 0)
+
+		if short_circuit {
+			p.unevaluated += 1
+		}
+
 		right := condition_expr(p, precedence + 1)
+
+		if short_circuit {
+			p.unevaluated -= 1
+		}
 
 		if p.c.failed {
 			return 0
@@ -1289,12 +1414,14 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 		case .Star: left *= right
 
 		case .Slash, .Percent:
-			if right == 0 {
+			if right == 0 && p.unevaluated == 0 {
 				compile_error(p.c, p.file, p.line, "The condition of #if or #elif divides by zero")
 				return 0
 			}
 
-			if op == .Slash {
+			if right == 0 {
+				left = 0
+			} else if op == .Slash {
 				left /= right
 			} else {
 				left %= right

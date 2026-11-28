@@ -178,16 +178,42 @@ const_components :: proc(
 }
 
 const_default_bytes :: proc(c: ^Compiler, v: Var, dst: []u8) -> bool {
-	vals: [16]Const_Scalar
-	count := 0
+	ty := c.types[v.type]
 
-	if !const_components(c, v.init, &vals, &count) {
+	if ty.kind != .Array {
+		return const_value_bytes(c, v.init, v.type, dst)
+	}
+
+	init := c.exprs[v.init]
+
+	if init.kind != .Construct || int(init.args_count) != int(ty.len) {
 		return false
 	}
 
-	ty := c.types[v.type]
+	stride := type_array_stride(c, v.type)
 
-	if count != type_component_count(c, v.type) {
+	for i in 0..<int(ty.len) {
+		element := c.expr_args[int(init.args_start) + i]
+
+		if !const_value_bytes(c, element, ty.elem, dst[i * stride:]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+const_value_bytes :: proc(c: ^Compiler, init: Expr_Index, type: Type_Index, dst: []u8) -> bool {
+	vals: [16]Const_Scalar
+	count := 0
+
+	if !const_components(c, init, &vals, &count) {
+		return false
+	}
+
+	ty := c.types[type]
+
+	if count != type_component_count(c, type) {
 		return false
 	}
 
@@ -364,8 +390,8 @@ serialize_compiled_shader :: proc(
 					c,
 					v.file,
 					v.line,
-					"The default value of '%s' is too complex. Only numbers, vectors and " +
-					"matrices are supported",
+					"The default value of '%s' is too complex. Only numbers, vectors, " +
+					"matrices and arrays of those are supported",
 					v.name,
 				)
 			}

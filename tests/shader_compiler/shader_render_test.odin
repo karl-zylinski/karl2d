@@ -128,6 +128,7 @@ run_on_device :: proc() {
 		tex,
 		k2.Texture_Sampler { scale_up_filter = .Point, scale_down_filter = .Point },
 	)
+	render_texture := k2.create_render_texture(SIZE, SIZE)
 	failures := 0
 	count := 0
 
@@ -174,6 +175,7 @@ run_on_device :: proc() {
 			continue
 		}
 
+		k2.set_render_texture(render_texture)
 		k2.clear(k2.BLACK)
 		k2.set_shader(shd)
 
@@ -186,9 +188,12 @@ run_on_device :: proc() {
 		}
 
 		k2.draw_texture_ex(tex, { 0, 0, 8, 8 }, { 0, 0, SIZE, SIZE }, {}, 0)
+		k2.set_shader(nil)
+		k2.set_render_texture(nil)
+		k2.clear(k2.BLACK)
+		k2.draw_texture(render_texture.texture, { 0, 0 })
 		read_ok := k2.read_backbuffer(image)
 		k2.present()
-		k2.set_shader(nil)
 		k2.destroy_shader(shd)
 		bad := 0
 		bad_cells: bit_set[0..<16]

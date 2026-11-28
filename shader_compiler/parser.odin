@@ -217,7 +217,7 @@ is_reserved_name :: proc(name: string) -> bool {
 	     "external", "interface", "long", "short", "half", "fixed", "unsigned", "superp", "input",
 	     "output", "filter", "sizeof", "cast", "namespace", "using", "sample", "patch",
 	     "subroutine", "resource", "atomic_uint", "coherent", "restrict", "readonly", "writeonly",
-	     "precise", "register":
+	     "precise", "register", "double":
 		return true
 	}
 
@@ -242,6 +242,12 @@ parse_array_suffix :: proc(c: ^Compiler, type: Type_Index) -> (result: Type_Inde
 
 	length := parse_const_int(c, "an array size")
 	expect(c, .RBracket, "']'")
+
+	if peek(c) == .LBracket {
+		compile_error(c, tok.file, tok.line, "Arrays of arrays are not supported")
+		return type, false
+	}
+
 	return type_array(c, type, length), false
 }
 
@@ -289,6 +295,17 @@ parse_struct :: proc(c: ^Compiler) {
 		return
 	}
 
+	if is_reserved_name(name.text) {
+		compile_error(
+			c,
+			name.file,
+			name.line,
+			"'%s' cannot be used as a name, GLSL reserves it",
+			name.text,
+		)
+		return
+	}
+
 	depth := i32(len(c.scope_marks))
 	existing := lookup_type(c, name)
 
@@ -322,6 +339,17 @@ parse_struct :: proc(c: ^Compiler) {
 					field_name.file,
 					field_name.line,
 					"The field '%s' has a type that cannot be used in a struct",
+					field_name.text,
+				)
+				return
+			}
+
+			if is_reserved_name(field_name.text) {
+				compile_error(
+					c,
+					field_name.file,
+					field_name.line,
+					"'%s' cannot be used as a name, GLSL reserves it",
 					field_name.text,
 				)
 				return
@@ -949,6 +977,17 @@ is_const_expr :: proc(c: ^Compiler, e: Expr_Index) -> bool {
 
 parse_function :: proc(c: ^Compiler, q: Qualifiers, return_type: Type_Index, name: Token) {
 	advance(c)
+	if is_reserved_name(name.text) {
+		compile_error(
+			c,
+			name.file,
+			name.line,
+			"'%s' cannot be used as a name, GLSL reserves it",
+			name.text,
+		)
+		return
+	}
+
 	params := make([dynamic]Var_Index, 0, 8, c.allocator)
 	push_scope(c)
 
@@ -1321,6 +1360,21 @@ parse_condition :: proc(c: ^Compiler, what: string) -> Expr_Index {
 }
 
 parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
+	c.nesting += 1
+	defer c.nesting -= 1
+
+	if c.nesting > MAX_NESTING {
+		compile_error(
+			c,
+			c.tokens[c.tok].file,
+			c.tokens[c.tok].line,
+			"The code is nested too deeply, the limit is %d levels",
+			MAX_NESTING,
+		)
+		c.tok = len(c.tokens) - 1
+		return 0
+	}
+
 	tok := c.tokens[c.tok]
 
 	#partial switch tok.kind {
@@ -1807,6 +1861,42 @@ finish_program :: proc(c: ^Compiler) {
 			"The fragment shader has no output. Declare one such as 'out vec4 final_color;'",
 		)
 		return
+	}
+
+	for u in c.uniforms {
+		uniform := c.vars[u]
+
+		for v in c.vars {
+			if v.kind != .Global && v.kind != .Input && v.kind != .Output {
+				continue
+			}
+
+			if v.name == uniform.name {
+				compile_error(
+					c,
+					v.file,
+					v.line,
+					"'%s' is also the name of a uniform. Uniforms are shared by the vertex " +
+					"and fragment shader, rename one of them",
+					v.name,
+				)
+				return
+			}
+		}
+
+		for f in c.funcs {
+			if f.name == uniform.name {
+				compile_error(
+					c,
+					f.file,
+					f.line,
+					"'%s' is also the name of a uniform. Uniforms are shared by the vertex " +
+					"and fragment shader, rename one of them",
+					f.name,
+				)
+				return
+			}
+		}
 	}
 
 	offset := 0
