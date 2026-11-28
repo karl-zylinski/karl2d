@@ -92,9 +92,8 @@ init :: proc(
 
 	// Web has small icon because it doesn't ever show a bigger one.
 	DEFAULT_ICON_SIZE :: 256 when ODIN_OS != .JS else 64
-	default_icon := make_karl2d_icon(DEFAULT_ICON_SIZE)
+	default_icon := make_karl2d_icon(DEFAULT_ICON_SIZE, s.frame_allocator)
 	pf.set_window_icon(s.pf_state, default_icon)
-	destroy_image(default_icon)
 
 	// This is an OS-independent handle that we can pass to any rendering backend. It lets the
 	// rendering backend draw into the window.
@@ -2449,38 +2448,39 @@ load_texture_from_mipmap_images :: proc(images: []Image) -> (Texture, bool) #opt
 }
 
 // Load an image from disk into RAM. Supports the same formats as `load_texture_from_file`. The
-// image is always RGBA8 with straight (non-premultiplied) alpha.
+// image is always RGBA8 with straight (non-premultiplied) alpha. The `pixels` field in the returned
+// `Image` is allocated using `allocator`.
 //
-// Use `destroy_image` when you are done with it.
+// Use `destroy_image` when you are done with it, or deallocate the `pixels` field with the same
+// allocator that was used to load the image.
 //
-// The second return value is `true` if the image was loaded correctly. It's optional to handle
-// this error, it will also be logged. In case of failure, the returned `Image` will be empty: it
-// has no pixels and a width and height of zero.
-load_image_from_file :: proc(filename: string) -> (Image, bool) #optional_ok {
-	data, data_ok := read_entire_file(filename, frame_allocator)
+// The second return value is `true` if the image was loaded correctly. In case of failure the
+// returned `Imgae` can still be used, but it's like an empty image of no size.
+load_image_from_file :: proc(
+	filename: string,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> (Image, bool) #optional_ok {
+	data, data_ok := read_entire_file(filename, temp_allocator)
 
 	if !data_ok {
 		log.errorf("Failed loading image %s", filename)
 		return {}, false
 	}
 
-	return load_image_from_bytes(data)
+	return load_image_from_bytes(data, allocator, temp_allocator)
 }
 
-// Load an image from a byte slice into RAM, for instance from `#load("my_image.png")`. Supports
-// the same formats as `load_texture_from_bytes`. The image is always RGBA8 with straight
-// (non-premultiplied) alpha.
-//
-// Use `destroy_image` when you are done with it.
-//
-// The second return value is `true` if the image was loaded correctly. It's optional to handle
-// this error, it will also be logged. In case of failure, the returned `Image` will be empty: it
-// has no pixels and a width and height of zero.
-load_image_from_bytes :: proc(bytes: []u8) -> (Image, bool) #optional_ok {
+// Like `load_image_from_file` but take an slice of bytes instead of a filename.
+load_image_from_bytes :: proc(
+	bytes: []u8,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> (Image, bool) #optional_ok {
 	img, img_err := image.load_from_bytes(
 		bytes,
 		options = {.alpha_add_if_missing},
-		allocator = s.frame_allocator,
+		allocator = temp_allocator,
 	)
 
 	if img_err != nil {
@@ -2493,11 +2493,11 @@ load_image_from_bytes :: proc(bytes: []u8) -> (Image, bool) #optional_ok {
 			"Error loading image: expected 8-bit RGBA, got %v-bit with %v channels",
 			img.depth, img.channels,
 		)
-		image.destroy(img, s.frame_allocator)
+		image.destroy(img, temp_allocator)
 		return {}, false
 	}
 
-	pixels := make([]Color, img.width*img.height, s.allocator)
+	pixels := make([]Color, img.width*img.height, allocator)
 	copy(pixels, slice.reinterpret([]Color, img.pixels[:]))
 
 	res := Image {
@@ -2506,18 +2506,13 @@ load_image_from_bytes :: proc(bytes: []u8) -> (Image, bool) #optional_ok {
 		height = img.height,
 	}
 
-	image.destroy(img, s.frame_allocator)
+	image.destroy(img, temp_allocator)
 	return res, true
 }
 
-@(deprecated="Use load_image_from_file instead")
-load_image :: proc(filename: string) -> (Image, bool) #optional_ok {
-	return load_image_from_file(filename)
-}
-
 // Destroy an image previously loaded using `load_image_from_file` or `load_image_from_bytes`.
-destroy_image :: proc(img: Image) {
-	delete(img.pixels, s.allocator)
+destroy_image :: proc(img: Image, allocator := context.allocator) {
+	delete(img.pixels, allocator)
 }
 
 // Returns true if the texture is alive and possible to use. `TEXTURE_NONE` or a destroyed texture
@@ -6986,7 +6981,7 @@ camera_world_matrix :: proc(c: Camera) -> Mat4 {
 // `init` uses this procedure for the default window icon.
 //
 // Use `destroy_image` when you no longer need the image.
-make_karl2d_icon :: proc(size: int) -> Image {
+make_karl2d_icon :: proc(size: int, allocator := context.allocator) -> Image {
 	art := [16][16]u8 {
 		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -7012,7 +7007,7 @@ make_karl2d_icon :: proc(size: int) -> Image {
 		{127, 6, 34, 255},  // dark red
 	}
 
-	pixels := make([]Color, size*size, s.allocator)
+	pixels := make([]Color, size*size, allocator)
 
 	for y in 0..<size {
 		for x in 0..<size {
@@ -7031,7 +7026,7 @@ make_karl2d_icon :: proc(size: int) -> Image {
 // art that is 30x10 pixels large. So a width that is divisible by 30 is recommended.
 //
 // Use `destroy_image` when you no longer need the image.
-make_karl2d_logo :: proc(width: int) -> Image {
+make_karl2d_logo :: proc(width: int, allocator := context.allocator) -> Image {
 	art := [10][30]u8 {
 		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 		{0, 2, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 2, 2, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 2, 2, 2, 0, 0},
@@ -7053,7 +7048,7 @@ make_karl2d_logo :: proc(width: int) -> Image {
 		{127, 6, 34, 255},  // dark red
 	}
 
-	pixels := make([]Color, width*height, s.allocator)
+	pixels := make([]Color, width*height, allocator)
 
 	for y in 0..<height {
 		for x in 0..<width {
