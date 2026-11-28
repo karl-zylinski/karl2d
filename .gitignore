@@ -3,12 +3,11 @@ bin/
 *.exe
 *.rdi
 *.bin
+*.k2shader
 tests/*/build
 tests/*/bin
 examples/*/build
 examples/*/bin
-examples/raylib_ports/*/build
-examples/raylib_ports/*/bin
 examples/scraps/*/build
 examples/scraps/*/bin
 karl2d.doc.compare.odin
@@ -43,8 +42,8 @@ examples/multitexture/multitexture
 examples/palette/palette
 examples/positional_audio/positional_audio
 examples/premultiplied_alpha/premultiplied_alpha
-examples/raylib_ports/bunnymark/bunnymark
-examples/raylib_ports/shaders_texture_waves/shaders_texture_waves
+examples/raylib_bunnymark/raylib_bunnymark
+examples/raylib_shaders_texture_waves/raylib_shaders_texture_waves
 examples/render_texture/render_texture
 examples/scraps/karl_playground/karl_playground
 examples/snake/snake
