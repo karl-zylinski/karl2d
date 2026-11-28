@@ -15,6 +15,7 @@ Support the project by becoming a sponsor here on [GitHub](https://github.com/sp
 - Support for mouse, keyboard and gamepad
 - Platforms: Windows, Linux, Mac, Web, and Android (see [Running on Android](#running-on-android) section)
 - Touch support on Web and Android
+- Custom shader compiler that takes GLSL and turns it into whatever the renderer on each platform needs, including debug information
 - Few dependencies: The library attempts to contain all the code down to the OS/rendering APIs.
 
 ## Getting started
