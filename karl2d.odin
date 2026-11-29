@@ -1276,45 +1276,89 @@ draw_rect_ex :: proc(r: Rect, origin: Vec2, rot: f32, c: Color) {
 	draw_rect(r, c, origin, rot)
 }
 
-// Draw the outline of a rectangle with a specific thickness. The outline is drawn using four
-// rectangles.
-draw_rect_outline :: proc(r: Rect, thickness: f32, color: Color) {
-	t := thickness
-	
-	// Based on DrawRectangleLinesEx from Raylib
+// Draw the outline of a rectangle with a specific thickness.
+//
+// The outline can be inside, outside or centered on the edge of the rectangle, choose which with
+// `placement`. The default is inside.
+draw_rect_outline :: proc(
+	rect: Rect,
+	thickness: f32,
+	color: Color,
+	placement := Outline_Placement.Inside,
+	origin: Vec2 = {},
+	rotation: f32 = 0,
+) {
+	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 24)
 
-	top := Rect {
-		r.x,
-		r.y,
-		r.w,
-		t,
+	outer: f32
+	inner: f32
+
+	switch placement {
+	case .Inside:
+		outer = 0
+		inner = thickness
+	case .Center:
+		outer = -thickness/2
+		inner = thickness/2
+	case .Outside:
+		outer = -thickness
+		inner = 0
 	}
 
-	bottom := Rect {
-		r.x,
-		r.y + r.h - t,
-		r.w,
-		t,
+	inner_x := min(inner, rect.w/2)
+	inner_y := min(inner, rect.h/2)
+
+	points := [8]Vec2 {
+		{ outer, outer },
+		{ rect.w - outer, outer },
+		{ rect.w - outer, rect.h - outer },
+		{ outer, rect.h - outer },
+		{ inner_x, inner_y },
+		{ rect.w - inner_x, inner_y },
+		{ rect.w - inner_x, rect.h - inner_y },
+		{ inner_x, rect.h - inner_y },
 	}
 
-	left := Rect {
-		r.x,
-		r.y + t,
-		t,
-		r.h - t * 2,
+	sin_rot := math.sin(rotation)
+	cos_rot := math.cos(rotation)
+
+	for &p in points {
+		d := p - origin
+		p = {
+			rect.x + d.x * cos_rot - d.y * sin_rot,
+			rect.y + d.x * sin_rot + d.y * cos_rot,
+		}
 	}
 
-	right := Rect {
-		r.x + r.w - t,
-		r.y + t,
-		t,
-		r.h - t * 2,
+	for side in 0..<4 {
+		next := (side + 1) % 4
+		batch_vertex(points[side], {0, 0}, color)
+		batch_vertex(points[next], {0, 0}, color)
+		batch_vertex(points[4 + next], {0, 0}, color)
+		batch_vertex(points[side], {0, 0}, color)
+		batch_vertex(points[4 + next], {0, 0}, color)
+		batch_vertex(points[4 + side], {0, 0}, color)
 	}
+}
 
-	draw_rect(top, color)
-	draw_rect(bottom, color)
-	draw_rect(left, color)
-	draw_rect(right, color)
+// Like `draw_rect_outline` but the position and size of the rectangle come as two parameters.
+draw_rect_outline_vec :: proc(
+	position: Vec2,
+	size: Vec2,
+	thickness: f32,
+	color: Color,
+	placement := Outline_Placement.Inside,
+	origin: Vec2 = {},
+	rotation: f32 = 0,
+) {
+	draw_rect_outline(
+		rect_from_pos_size(position, size),
+		thickness,
+		color,
+		placement,
+		origin,
+		rotation,
+	)
 }
 
 // Draw a circle with a certain center and radius. Note the `segments` parameter: This circle is not
@@ -1336,15 +1380,55 @@ draw_circle :: proc(center: Vec2, radius: f32, color: Color, segments := 16) {
 	}
 }
 
-// Like `draw_circle` but only draws the outer edge of the circle.
-draw_circle_outline :: proc(center: Vec2, radius: f32, thickness: f32, color: Color, segments := 16) {
-	prev := center + {radius, 0}
+// Draw the outline of a circle. Like `draw_circle` but only a ring of `thickness` is drawn.
+//
+// The outline's placement can be inside, outside or centered on the edge of the circle, choose
+// using `placement`. The default is inside.
+draw_circle_outline :: proc(
+	center: Vec2,
+	radius: f32,
+	thickness: f32,
+	color: Color,
+	placement := Outline_Placement.Inside,
+	segments := 16,
+) {
+	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 6*segments)
+
+	outer_radius: f32
+	inner_radius: f32
+
+	switch placement {
+	case .Inside:
+		outer_radius = radius
+		inner_radius = radius - thickness
+	case .Center:
+		outer_radius = radius + thickness/2
+		inner_radius = radius - thickness/2
+	case .Outside:
+		outer_radius = radius + thickness
+		inner_radius = radius
+	}
+
+	inner_radius = max(inner_radius, 0)
+
+	prev_dir := Vec2{1, 0}
 	for s in 1..=segments {
 		sr := (f32(s)/f32(segments)) * 2*math.PI
-		rot := linalg.matrix2_rotate(sr)
-		p := center + rot * Vec2{radius, 0}
-		draw_line(prev, p, thickness, color)
-		prev = p
+		dir := linalg.matrix2_rotate(sr) * Vec2{1, 0}
+
+		prev_outer := center + prev_dir * outer_radius
+		prev_inner := center + prev_dir * inner_radius
+		cur_outer := center + dir * outer_radius
+		cur_inner := center + dir * inner_radius
+
+		batch_vertex(prev_outer, {0, 0}, color)
+		batch_vertex(cur_outer, {0, 0}, color)
+		batch_vertex(cur_inner, {0, 0}, color)
+		batch_vertex(prev_outer, {0, 0}, color)
+		batch_vertex(cur_inner, {0, 0}, color)
+		batch_vertex(prev_inner, {0, 0}, color)
+
+		prev_dir = dir
 	}
 }
 
@@ -7472,6 +7556,12 @@ Mat4 :: matrix[4,4]f32
 Rect :: struct {
 	x, y: f32,
 	w, h: f32,
+}
+
+Outline_Placement :: enum {
+	Inside,
+	Center,
+	Outside,
 }
 
 // An RGBA (Red, Green, Blue, Alpha) color. Each channel can have a value between 0 and 255.

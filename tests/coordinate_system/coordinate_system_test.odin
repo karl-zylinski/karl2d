@@ -260,6 +260,38 @@ draw_rect_outline_covers_its_screen_rectangle :: proc(t: ^testing.T) {
 }
 
 @(test)
+draw_rect_outline_placement_moves_its_outer_edge :: proc(t: ^testing.T) {
+	for flip in FLIPS {
+		flip_y = flip
+
+		got := draw_and_measure(proc() {
+			k2.draw_rect_outline(screen_rect(100, 100, 40, 20), 2, k2.WHITE, .Outside)
+		})
+
+		expect_bounds(t, got, 24, 98, 98, 142, 122)
+
+		got = draw_and_measure(proc() {
+			k2.draw_rect_outline(screen_rect(100, 100, 40, 20), 2, k2.WHITE, .Center)
+		})
+
+		expect_bounds(t, got, 24, 99, 99, 141, 121)
+	}
+}
+
+@(test)
+draw_circle_outline_is_centred_on_its_screen_position :: proc(t: ^testing.T) {
+	for flip in FLIPS {
+		flip_y = flip
+
+		got := draw_and_measure(proc() {
+			k2.draw_circle_outline(screen_pos(200, 150), 30, 4, k2.WHITE, segments = 8)
+		})
+
+		expect_bounds(t, got, 48, 170, 120, 230, 180)
+	}
+}
+
+@(test)
 draw_circle_is_centred_on_its_screen_position :: proc(t: ^testing.T) {
 	for flip in FLIPS {
 		flip_y = flip
