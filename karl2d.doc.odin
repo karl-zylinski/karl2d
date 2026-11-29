@@ -404,16 +404,46 @@ draw_rect_vec :: proc(
 	rotation: f32 = 0,
 )
 
-// Draw the outline of a rectangle with a specific thickness. The outline is drawn using four
-// rectangles.
-draw_rect_outline :: proc(r: Rect, thickness: f32, color: Color)
+// Draw the outline of a rectangle with a specific thickness.
+//
+// The outline can be inside, outside or centered on the edge of the rectangle, choose which with
+// `placement`. The default is inside.
+draw_rect_outline :: proc(
+	rect: Rect,
+	thickness: f32,
+	color: Color,
+	placement := Outline_Placement.Inside,
+	origin: Vec2 = {},
+	rotation: f32 = 0,
+)
+
+// Like `draw_rect_outline` but the position and size of the rectangle come as two parameters.
+draw_rect_outline_vec :: proc(
+	position: Vec2,
+	size: Vec2,
+	thickness: f32,
+	color: Color,
+	placement := Outline_Placement.Inside,
+	origin: Vec2 = {},
+	rotation: f32 = 0,
+)
 
 // Draw a circle with a certain center and radius. Note the `segments` parameter: This circle is not
 // perfect! It is drawn using a number of "cake segments".
 draw_circle :: proc(center: Vec2, radius: f32, color: Color, segments := 16)
 
-// Like `draw_circle` but only draws the outer edge of the circle.
-draw_circle_outline :: proc(center: Vec2, radius: f32, thickness: f32, color: Color, segments := 16)
+// Draw the outline of a circle. Like `draw_circle` but only a ring of `thickness` is drawn.
+//
+// The outline's placement can be inside, outside or centered on the edge of the circle, choose
+// using `placement`. The default is inside.
+draw_circle_outline :: proc(
+	center: Vec2,
+	radius: f32,
+	thickness: f32,
+	color: Color,
+	placement := Outline_Placement.Inside,
+	segments := 16,
+)
 
 // Draws a line from `start` to `end` of a certain thickness.
 draw_line :: proc(start: Vec2, end: Vec2, thickness: f32, color: Color)
@@ -1605,6 +1635,12 @@ Mat4 :: matrix[4,4]f32
 Rect :: struct {
 	x, y: f32,
 	w, h: f32,
+}
+
+Outline_Placement :: enum {
+	Inside,
+	Center,
+	Outside,
 }
 
 // An RGBA (Red, Green, Blue, Alpha) color. Each channel can have a value between 0 and 255.
