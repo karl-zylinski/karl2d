@@ -2456,6 +2456,15 @@ State :: struct {
 	font_atlas_texture: Texture,
 	shape_drawing_texture: Texture,
 
+	// Calculated when `set_camera` runs, from the _RASTER_NUDGE constant. This is a tiny offset
+	// added when things are drawn. It makes lines end up at the intended position in a pixel
+	// perfect game. Otherwise lines may be one pixel off. This is because lines are centered around
+	// the mid-point of pixels and it may not be clear which pixel that should actually cover.
+	//
+	// This is also applied to rects and textures etc. Since it's such a tiny value it will not
+	// cause point samples textures to become blurry.
+	raster_nudge: Vec2,
+
 	// These `current_` are set when procs like `set_shader` etc run. When you draw more stuff, then
 	// they are compared against what `current_draw_call` says. If there is a difference, then a new
 	// draw call is set up.
