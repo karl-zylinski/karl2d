@@ -195,6 +195,7 @@ init :: proc(
 	
 	s.default_shader = load_shader(default_shader_compiled)
 	s.current_shader = s.default_shader
+	_update_batch_vertex_offsets()
 	s.draw_call_changes = DRAW_CALL_CHANGE_ALL
 
 	s.fonts = make([dynamic]Font_Data, s.allocator)
@@ -1246,12 +1247,9 @@ draw_rect :: proc(rect: Rect, color: Color, origin: Vec2 = {}, rotation: f32 = 0
 		}
 	}
 
-	batch_vertex(tl, {0, 0}, color)
-	batch_vertex(tr, {1, 0}, color)
-	batch_vertex(br, {1, 1}, color)
-	batch_vertex(tl, {0, 0}, color)
-	batch_vertex(br, {1, 1}, color)
-	batch_vertex(bl, {0, 1}, color)
+	positions := [6]Vec2 { tl, tr, br, tl, br, bl }
+	uvs := [6]Vec2 { {0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1} }
+	batch_vertices(positions[:], uvs[:], color)
 }
 
 // Creates a rectangle from a position and a size and draws it using the specified color.
@@ -1319,26 +1317,37 @@ draw_rect_outline :: proc(
 		{ inner_x, rect.h - inner_y },
 	}
 
-	sin_rot := math.sin(rotation)
-	cos_rot := math.cos(rotation)
+	if rotation == 0 {
+		for &p in points {
+			p = {rect.x, rect.y} + p - origin
+		}
+	} else {
+		sin_rot := math.sin(rotation)
+		cos_rot := math.cos(rotation)
 
-	for &p in points {
-		d := p - origin
-		p = {
-			rect.x + d.x * cos_rot - d.y * sin_rot,
-			rect.y + d.x * sin_rot + d.y * cos_rot,
+		for &p in points {
+			d := p - origin
+			p = {
+				rect.x + d.x * cos_rot - d.y * sin_rot,
+				rect.y + d.x * sin_rot + d.y * cos_rot,
+			}
 		}
 	}
 
+	positions: [24]Vec2
+	uvs: [24]Vec2
+
 	for side in 0..<4 {
 		next := (side + 1) % 4
-		batch_vertex(points[side], {0, 0}, color)
-		batch_vertex(points[next], {0, 0}, color)
-		batch_vertex(points[4 + next], {0, 0}, color)
-		batch_vertex(points[side], {0, 0}, color)
-		batch_vertex(points[4 + next], {0, 0}, color)
-		batch_vertex(points[4 + side], {0, 0}, color)
+		positions[side*6 + 0] = points[side]
+		positions[side*6 + 1] = points[next]
+		positions[side*6 + 2] = points[4 + next]
+		positions[side*6 + 3] = points[side]
+		positions[side*6 + 4] = points[4 + next]
+		positions[side*6 + 5] = points[4 + side]
 	}
+
+	batch_vertices(positions[:], uvs[:], color)
 }
 
 // Like `draw_rect_outline` but the position and size of the rectangle come as two parameters.
@@ -1372,9 +1381,9 @@ draw_circle :: proc(center: Vec2, radius: f32, color: Color, segments := 16) {
 		rot := linalg.matrix2_rotate(sr)
 		p := center + rot * Vec2{radius, 0}
 
-		batch_vertex(prev, {0, 0}, color)
-		batch_vertex(p, {1, 0}, color)
-		batch_vertex(center, {1, 1}, color)
+		positions := [3]Vec2 { prev, p, center }
+		uvs := [3]Vec2 { {0, 0}, {1, 0}, {1, 1} }
+		batch_vertices(positions[:], uvs[:], color)
 
 		prev = p
 	}
@@ -1421,12 +1430,9 @@ draw_circle_outline :: proc(
 		cur_outer := center + dir * outer_radius
 		cur_inner := center + dir * inner_radius
 
-		batch_vertex(prev_outer, {0, 0}, color)
-		batch_vertex(cur_outer, {0, 0}, color)
-		batch_vertex(cur_inner, {0, 0}, color)
-		batch_vertex(prev_outer, {0, 0}, color)
-		batch_vertex(cur_inner, {0, 0}, color)
-		batch_vertex(prev_inner, {0, 0}, color)
+		positions := [6]Vec2 { prev_outer, cur_outer, cur_inner, prev_outer, cur_inner, prev_inner }
+		uvs: [6]Vec2
+		batch_vertices(positions[:], uvs[:], color)
 
 		prev_dir = dir
 	}
@@ -1449,9 +1455,9 @@ draw_line :: proc(start: Vec2, end: Vec2, thickness: f32, color: Color) {
 // counter-clockwise triangles will give the same result.
 draw_triangle :: proc(vertices: [3]Vec2, c: Color) {
 	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 3)
-	batch_vertex(vertices[0], {0, 0}, c)
-	batch_vertex(vertices[1], {1, 1}, c)
-	batch_vertex(vertices[2], {0, 1}, c)
+	positions := vertices
+	uvs := [3]Vec2 { {0, 0}, {1, 1}, {0, 1} }
+	batch_vertices(positions[:], uvs[:], c)
 }
 
 // Draw a texture at a position. The top-left corner of the texture will end up at the position.
@@ -1695,12 +1701,9 @@ _draw_texture_fit :: proc(
 		uv5.y -= us.y		
 	}
 
-	batch_vertex(tl, uv0, c)
-	batch_vertex(tr, uv1, c)
-	batch_vertex(br, uv2, c)
-	batch_vertex(tl, uv3, c)
-	batch_vertex(br, uv4, c)
-	batch_vertex(bl, uv5, c)
+	positions := [6]Vec2 { tl, tr, br, tl, br, bl }
+	uvs := [6]Vec2 { uv0, uv1, uv2, uv3, uv4, uv5 }
+	batch_vertices(positions[:], uvs[:], c)
 }
 
 @(deprecated="Use draw_texture_rect instead")
@@ -6986,6 +6989,7 @@ load_shader :: proc(
 	}
 
 	shd.vertex_size = input_offset
+	shd.vertex_template = make([]u8, input_offset, s.allocator)
 	return shd, true
 }
 
@@ -7004,6 +7008,10 @@ destroy_shader :: proc(shader: Shader) {
 				draw_current_batch()
 			}
 		}
+	}
+
+	if shader.handle == s.current_shader.handle {
+		set_shader(nil)
 	}
 
 	s.rb.destroy_shader(s.rb_state, shader.handle)
@@ -7030,6 +7038,7 @@ destroy_shader :: proc(shader: Shader) {
 	}
 	delete(shader.inputs, a)
 	delete(shader.input_overrides, a)
+	delete(shader.vertex_template, a)
 }
 
 // Fetches the shader that Karl2D uses by default.
@@ -7056,6 +7065,7 @@ set_shader :: proc(shader: Maybe(Shader)) {
 	}
 
 	s.current_shader = shader.? or_else s.default_shader
+	_update_batch_vertex_offsets()
 	s.draw_call_changes += { .Shader, .Constants, .Textures }
 }
 
@@ -7153,6 +7163,23 @@ override_shader_input :: proc(shader: Shader, input: int, val: any) {
 	}
 
 	o.used = sz
+
+	mem.set(raw_data(shader.vertex_template), 0, len(shader.vertex_template))
+	input_offset: int
+
+	for &shader_input in shader.inputs {
+		io := &shader.input_overrides[shader_input.register]
+
+		if io.used != 0 {
+			mem.copy(&shader.vertex_template[input_offset], raw_data(&io.val), io.used)
+		}
+
+		input_offset += pixel_format_size(shader_input.format)
+	}
+
+	if shader.handle == s.current_shader.handle {
+		_update_batch_vertex_offsets()
+	}
 }
 
 // Returns the number of bytes that a pixel in a texture uses.
@@ -7913,6 +7940,7 @@ Shader :: struct {
 	//
 	// It's recommended you use `override_shader_input` to modify these overrides.
 	input_overrides: []Shader_Input_Value_Override,
+	vertex_template: []u8,
 	default_input_offsets: [Shader_Default_Inputs]int,
 
 	// How many bytes a vertex uses gives the input of the shader.
@@ -8383,6 +8411,8 @@ State :: struct {
 	// draw call is set up.
 	current_camera: Maybe(Camera),
 	current_shader: Shader,
+	batch_vertex_offsets: [Shader_Default_Inputs]int,
+	batch_vertex_z_offset: int,
 	current_scissor: Maybe(Rect),
 	current_texture: Texture,
 	textures: hm.Dynamic_Handle_Map(Texture_Object, Texture),
@@ -9120,7 +9150,7 @@ _begin_textured_draw :: proc(tex: ^Texture_Object, vertices_needed: int) -> bool
 		return false
 	}
 
-	shader := s.current_shader
+	shader := &s.current_shader
 
 	// Starting a draw call can pad the write position by up to one vertex, so ask for one extra.
 	bytes_needed := shader.vertex_size*(vertices_needed + 1)
@@ -9223,45 +9253,77 @@ _begin_textured_draw :: proc(tex: ^Texture_Object, vertices_needed: int) -> bool
 // Callers must run `_begin_textured_draw` first. That leaves room in the buffer and a draw call to put
 // the vertex in.
 batch_vertex :: proc(v: Vec2, uv: Vec2, color: Color) {
-	v := v
-	shd := s.current_shader
+	positions := [1]Vec2 { v }
+	uvs := [1]Vec2 { uv }
+	batch_vertices(positions[:], uvs[:], color)
+}
 
-	base_offset := s.vertex_buffer_cpu_used
-	pos_offset := shd.default_input_offsets[.Position]
-	uv_offset := shd.default_input_offsets[.UV]
-	color_offset := shd.default_input_offsets[.Color]
-	
-	mem.set(&s.vertex_buffer_cpu[base_offset], 0, shd.vertex_size)
+_update_batch_vertex_offsets :: proc() {
+	shader := &s.current_shader
+	s.batch_vertex_offsets = shader.default_input_offsets
+	pos_offset := shader.default_input_offsets[.Position]
+	s.batch_vertex_z_offset = -1
 
-	if pos_offset != -1 {
-		(^Vec2)(&s.vertex_buffer_cpu[base_offset + pos_offset])^ = v
+	if s.depth_test && pos_offset != -1 {
+		s.batch_vertex_z_offset = pos_offset + size_of(Vec2)
+	}
 
-		if s.depth_test {
-			(^f32)(&s.vertex_buffer_cpu[base_offset + pos_offset + size_of(Vec2)])^ = s.z
+	input_offset: int
+
+	for &input in shader.inputs {
+		override_size := shader.input_overrides[input.register].used
+
+		if override_size != 0 {
+			for &d in s.batch_vertex_offsets {
+				if d == input_offset {
+					d = -1
+				}
+			}
+
+			if input_offset == pos_offset && override_size > size_of(Vec2) {
+				s.batch_vertex_z_offset = -1
+			}
+		}
+
+		input_offset += pixel_format_size(input.format)
+	}
+}
+
+batch_vertices :: proc(positions: []Vec2, uvs: []Vec2, color: Color) {
+	assert(len(positions) == len(uvs))
+	stride := s.current_shader.vertex_size
+	template := raw_data(s.current_shader.vertex_template)
+	bytes := len(positions) * stride
+	assert(s.vertex_buffer_cpu_used + bytes <= len(s.vertex_buffer_cpu))
+	base := ([^]u8)(raw_data(s.vertex_buffer_cpu))[s.vertex_buffer_cpu_used:]
+	pos_offset := s.batch_vertex_offsets[.Position]
+	uv_offset := s.batch_vertex_offsets[.UV]
+	color_offset := s.batch_vertex_offsets[.Color]
+	z_offset := s.batch_vertex_z_offset
+	z := s.z
+
+	#no_bounds_check for i in 0..<len(positions) {
+		vertex := base[i * stride:]
+		mem.copy(vertex, template, stride)
+
+		if pos_offset != -1 {
+			(^Vec2)(&vertex[pos_offset])^ = positions[i]
+		}
+
+		if z_offset != -1 {
+			(^f32)(&vertex[z_offset])^ = z
+		}
+
+		if uv_offset != -1 {
+			(^Vec2)(&vertex[uv_offset])^ = uvs[i]
+		}
+
+		if color_offset != -1 {
+			(^Color)(&vertex[color_offset])^ = color
 		}
 	}
 
-	if uv_offset != -1 {
-		(^Vec2)(&s.vertex_buffer_cpu[base_offset + uv_offset])^ = uv
-	}
-
-	if color_offset != -1 {
-		(^Color)(&s.vertex_buffer_cpu[base_offset + color_offset])^ = color
-	}
-
-	override_offset: int
-	for &input in shd.inputs {
-		o := &shd.input_overrides[input.register]
-		sz := pixel_format_size(input.format)
-
-		if o.used != 0 {
-			mem.copy(&s.vertex_buffer_cpu[base_offset + override_offset], raw_data(&o.val), o.used)
-		}
-
-		override_offset += sz
-	}
-	
-	s.vertex_buffer_cpu_used += shd.vertex_size
+	s.vertex_buffer_cpu_used += bytes
 }
 
 _is_texture_used_in_batch :: proc(texture: ^Texture_Object) -> bool {

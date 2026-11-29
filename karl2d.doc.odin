@@ -1990,6 +1990,7 @@ Shader :: struct {
 	//
 	// It's recommended you use `override_shader_input` to modify these overrides.
 	input_overrides: []Shader_Input_Value_Override,
+	vertex_template: []u8,
 	default_input_offsets: [Shader_Default_Inputs]int,
 
 	// How many bytes a vertex uses gives the input of the shader.
@@ -2460,6 +2461,8 @@ State :: struct {
 	// draw call is set up.
 	current_camera: Maybe(Camera),
 	current_shader: Shader,
+	batch_vertex_offsets: [Shader_Default_Inputs]int,
+	batch_vertex_z_offset: int,
 	current_scissor: Maybe(Rect),
 	current_texture: Texture,
 	textures: hm.Dynamic_Handle_Map(Texture_Object, Texture),
