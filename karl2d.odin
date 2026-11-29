@@ -2447,74 +2447,6 @@ load_texture_from_mipmap_images :: proc(images: []Image) -> (Texture, bool) #opt
 	return texture, true
 }
 
-// Load an image from disk into RAM. Supports the same formats as `load_texture_from_file`. The
-// image is always RGBA8 with straight (non-premultiplied) alpha. The `pixels` field in the returned
-// `Image` is allocated using `allocator`.
-//
-// Use `destroy_image` when you are done with it, or deallocate the `pixels` field with the same
-// allocator that was used to load the image.
-//
-// The second return value is `true` if the image was loaded correctly. In case of failure the
-// returned `Imgae` can still be used, but it's like an empty image of no size.
-load_image_from_file :: proc(
-	filename: string,
-	allocator := context.allocator,
-	temp_allocator := context.temp_allocator,
-) -> (Image, bool) #optional_ok {
-	data, data_ok := read_entire_file(filename, temp_allocator)
-
-	if !data_ok {
-		log.errorf("Failed loading image %s", filename)
-		return {}, false
-	}
-
-	return load_image_from_bytes(data, allocator, temp_allocator)
-}
-
-// Like `load_image_from_file` but take an slice of bytes instead of a filename.
-load_image_from_bytes :: proc(
-	bytes: []u8,
-	allocator := context.allocator,
-	temp_allocator := context.temp_allocator,
-) -> (Image, bool) #optional_ok {
-	img, img_err := image.load_from_bytes(
-		bytes,
-		options = {.alpha_add_if_missing},
-		allocator = temp_allocator,
-	)
-
-	if img_err != nil {
-		log.errorf("Error loading image: %v", img_err)
-		return {}, false
-	}
-
-	if img.depth != 8 || img.channels != 4 {
-		log.errorf(
-			"Error loading image: expected 8-bit RGBA, got %v-bit with %v channels",
-			img.depth, img.channels,
-		)
-		image.destroy(img, temp_allocator)
-		return {}, false
-	}
-
-	pixels := make([]Color, img.width*img.height, allocator)
-	copy(pixels, slice.reinterpret([]Color, img.pixels[:]))
-
-	res := Image {
-		pixels = pixels,
-		width = img.width,
-		height = img.height,
-	}
-
-	image.destroy(img, temp_allocator)
-	return res, true
-}
-
-// Destroy an image previously loaded using `load_image_from_file` or `load_image_from_bytes`.
-destroy_image :: proc(img: Image, allocator := context.allocator) {
-	delete(img.pixels, allocator)
-}
-
 // Returns true if the texture is alive and possible to use. `TEXTURE_NONE` or a destroyed texture
 // will return `false`.
 is_texture_valid :: proc(texture: Texture) -> bool {
@@ -2993,6 +2925,212 @@ _get_texture_or_error :: proc(
 	}
 
 	return tex
+}
+
+//--------//
+// IMAGES //
+//--------//
+
+// Load an image from disk into RAM. Supports the same formats as `load_texture_from_file`. The
+// image is always RGBA8 with straight (non-premultiplied) alpha. The `pixels` field in the returned
+// `Image` is allocated using `allocator`.
+//
+// Use `destroy_image` when you are done with it, or deallocate the `pixels` field with the same
+// allocator that was used to load the image.
+//
+// The second return value is `true` if the image was loaded correctly. In case of failure the
+// returned `Imgae` can still be used, but it's like an empty image of no size.
+load_image_from_file :: proc(
+	filename: string,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> (Image, bool) #optional_ok {
+	data, data_ok := read_entire_file(filename, temp_allocator)
+
+	if !data_ok {
+		log.errorf("Failed loading image %s", filename)
+		return {}, false
+	}
+
+	return load_image_from_bytes(data, allocator, temp_allocator)
+}
+
+// Like `load_image_from_file` but take an slice of bytes instead of a filename.
+load_image_from_bytes :: proc(
+	bytes: []u8,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> (Image, bool) #optional_ok {
+	img, img_err := image.load_from_bytes(
+		bytes,
+		options = {.alpha_add_if_missing},
+		allocator = temp_allocator,
+	)
+
+	if img_err != nil {
+		log.errorf("Error loading image: %v", img_err)
+		return {}, false
+	}
+
+	if img.depth != 8 || img.channels != 4 {
+		log.errorf(
+			"Error loading image: expected 8-bit RGBA, got %v-bit with %v channels",
+			img.depth, img.channels,
+		)
+		image.destroy(img, temp_allocator)
+		return {}, false
+	}
+
+	pixels := make([]Color, img.width*img.height, allocator)
+	copy(pixels, slice.reinterpret([]Color, img.pixels[:]))
+
+	res := Image {
+		pixels = pixels,
+		width = img.width,
+		height = img.height,
+	}
+
+	image.destroy(img, temp_allocator)
+	return res, true
+}
+
+// Create an image of size width * height. This is a CPU-side image. It's essentially just an array
+// of pixels.
+//
+// The `pixels` slice inside the return value is allocated using `allocator`.
+//
+// Destroy the return value using `destroy_image` when you no longer need it, alternatively just
+// deallocate the `pixels` slice within the return value.
+create_image :: proc(
+	width: int,
+	height: int,
+	allocator := context.allocator,
+) -> Image {
+	pixels := make([]Color, width*height, allocator)
+
+	return {
+		pixels = pixels,
+		width = width,
+		height = height,
+	}
+}
+
+// Destroy an image previously loaded using `create_image`, `load_image_from_file` or
+// `load_image_from_bytes`. You can also just delete `img.pixels` yourself.
+destroy_image :: proc(img: Image, allocator := context.allocator) {
+	delete(img.pixels, allocator)
+}
+
+// Get a single pixel color from the image, at position (x, y).
+image_get_pixel :: proc(img: Image, x: int, y: int) -> Color {
+	if x < 0 || y < 0 || x >= img.width || y >= img.height {
+		return {}
+	}
+
+	return img.pixels[y*img.width + x]
+}
+
+// Set a single pixel color at position (x, y).
+image_set_pixel :: proc(img: Image, x: int, y: int, color: Color) {
+	if x < 0 || y < 0 || x >= img.width || y >= img.height {
+		return
+	}
+
+	img.pixels[y*img.width + x] = color
+}
+
+// Fill the entire image with a color
+image_fill :: proc(img: Image, color: Color) {
+	image_fill_rect(img, get_image_rect(img), color)
+}
+
+// Fill a rectangle within the image with a color. The origin of the image is the upper-left corner.
+image_fill_rect :: proc(img: Image, rect: Rect, color: Color) {
+	x0 := max(int(rect.x), 0)
+	y0 := max(int(rect.y), 0)
+	x1 := min(int(rect.x + rect.w), img.width)
+	y1 := min(int(rect.y + rect.h), img.height)
+
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+
+	for y in y0..<y1 {
+		slice.fill(img.pixels[y*img.width + x0:y*img.width + x1], color)
+	}
+}
+
+// Copy the image `src` into `dst` at position `dst_pos`.
+image_blit :: proc(dst: Image, dst_pos: Vec2, src: Image) {
+	image_blit_rect(dst, dst_pos, src, {0, 0, f32(src.width), f32(src.height)})
+}
+
+// Copy a part of image `src` into `dst`. The part of `src` is defined by `src_rect`. The position
+// in `dst` is `dst_pos`.
+image_blit_rect :: proc(dst: Image, dst_pos: Vec2, src: Image, src_rect: Rect) {
+	sx0 := int(src_rect.x)
+	sy0 := int(src_rect.y)
+	sx1 := int(src_rect.x + src_rect.w)
+	sy1 := int(src_rect.y + src_rect.h)
+	dx := int(dst_pos.x) - sx0
+	dy := int(dst_pos.y) - sy0
+
+	cx0 := max(sx0, 0, -dx)
+	cy0 := max(sy0, 0, -dy)
+	cx1 := min(sx1, src.width, dst.width - dx)
+	cy1 := min(sy1, src.height, dst.height - dy)
+
+	if cx0 >= cx1 || cy0 >= cy1 {
+		return
+	}
+
+	for y in cy0..<cy1 {
+		src_row := src.pixels[y*src.width + cx0:y*src.width + cx1]
+		dst_start := (y + dy)*dst.width + cx0 + dx
+		copy(dst.pixels[dst_start:dst_start + len(src_row)], src_row)
+	}
+}
+
+// Copy a part of image `src` into `dst`. The part of `src` is defined by `src_rect` and it will be
+// copied into `dst` as defined by `dst_rect`. This will rescale the image (point filtering) if
+// `dst_rect` and `src_rect` differ in size.
+image_blit_fit :: proc(dst: Image, dst_rect: Rect, src: Image, src_rect: Rect) {
+	if dst_rect.w <= 0 || dst_rect.h <= 0 {
+		return
+	}
+
+	x0 := max(int(dst_rect.x), 0)
+	y0 := max(int(dst_rect.y), 0)
+	x1 := min(int(dst_rect.x + dst_rect.w), dst.width)
+	y1 := min(int(dst_rect.y + dst_rect.h), dst.height)
+	scale_x := src_rect.w / dst_rect.w
+	scale_y := src_rect.h / dst_rect.h
+
+	for y in y0..<y1 {
+		sy := int(math.floor(src_rect.y + (f32(y) - dst_rect.y + 0.5)*scale_y))
+
+		if sy < 0 || sy >= src.height {
+			continue
+		}
+
+		for x in x0..<x1 {
+			sx := int(math.floor(src_rect.x + (f32(x) - dst_rect.x + 0.5)*scale_x))
+
+			if sx < 0 || sx >= src.width {
+				continue
+			}
+
+			dst.pixels[y*dst.width + x] = src.pixels[sy*src.width + sx]
+		}
+	}
+}
+
+// Get the full rectangle that spans the image.
+get_image_rect :: proc(img: Image) -> Rect {
+	return {
+		0, 0,
+		f32(img.width), f32(img.height),
+	}
 }
 
 //-------//
