@@ -34,6 +34,7 @@ RENDER_BACKEND_D3D11 :: Render_Backend_Interface {
 	load_shader = d3d11_load_shader,
 	destroy_shader = d3d11_destroy_shader,
 	read_backbuffer = d3d11_read_backbuffer,
+	read_render_texture = d3d11_read_render_texture,
 	get_depth_clip_range = d3d11_get_depth_clip_range,
 }
 
@@ -1393,6 +1394,65 @@ d3d11_read_backbuffer :: proc(s: ^D3D11_State, pixels: []u8) -> bool {
 	s.device_context->Unmap(staging, 0)
 	staging->Release()
 	backbuffer->Release()
+	return true
+}
+
+d3d11_read_render_texture :: proc(
+	s: ^D3D11_State,
+	th: Render_Backend_Texture,
+	mip_level: int,
+	width: int,
+	height: int,
+	pixels: []f32,
+) -> bool {
+	tex := hm.get(&s.textures, th)
+
+	if tex == nil || tex.tex == nil || len(pixels) != width * height * 4 {
+		return false
+	}
+
+	desc: d3d11.TEXTURE2D_DESC
+	tex.tex->GetDesc(&desc)
+	desc.Width = u32(width)
+	desc.Height = u32(height)
+	desc.MipLevels = 1
+	desc.ArraySize = 1
+	desc.Usage = .STAGING
+	desc.BindFlags = {}
+	desc.CPUAccessFlags = {.READ}
+	desc.MiscFlags = {}
+	desc.SampleDesc = { Count = 1 }
+	staging: ^d3d11.ITexture2D
+	err := s.device->CreateTexture2D(&desc, nil, &staging)
+
+	if !d3d11_check(s, err) {
+		return false
+	}
+
+	s.device_context->CopySubresourceRegion(staging, 0, 0, 0, 0, tex.tex, u32(mip_level), nil)
+	mapped: d3d11.MAPPED_SUBRESOURCE
+	err = s.device_context->Map(staging, 0, .READ, {}, &mapped)
+
+	if !d3d11_check(s, err) {
+		staging->Release()
+		return false
+	}
+
+	row_size := width * 4 * size_of(f32)
+	dst := slice.reinterpret([]u8, pixels)
+	src := ([^]u8)(mapped.pData)
+
+	if int(mapped.RowPitch) == row_size {
+		copy(dst, src[:row_size * height])
+	} else {
+		for y in 0..<height {
+			src_row := src[y * int(mapped.RowPitch):]
+			copy(dst[y * row_size:(y + 1) * row_size], src_row[:row_size])
+		}
+	}
+
+	s.device_context->Unmap(staging, 0)
+	staging->Release()
 	return true
 }
 

@@ -240,10 +240,6 @@ set_window_icon :: proc(image: Image) -> bool
 // `VERTEX_BUFFER_MAX / shader.vertex_size`. Running out of room flushes the batch automatically.
 draw_current_batch :: proc()
 
-// Read the backbuffer (take a screenshot) of the game. The Image needs to be the same size as the
-// backbuffer,
-read_backbuffer :: proc(image: Image) -> bool
-
 //-------//
 // INPUT //
 //-------//
@@ -727,6 +723,27 @@ load_image_from_bytes :: proc(
 	temp_allocator := context.temp_allocator,
 ) -> (Image, bool) #optional_ok
 
+// Load the current contents of the screen into an image. This will ask the GPU to read back the
+// contents. It may not be particulary fast. It can be used to create "screenshots".
+//
+// This will cause the current batch to be drawn before the screen is read.
+//
+// The image is allocated using `allocator`, destroy it using `destroy_image`.
+load_image_from_screen :: proc(allocator := context.allocator) -> (Image, bool) #optional_ok
+
+// Load the contents of a render texture into an image. On some render backends, this may can be an
+// expensive operation.
+//
+// You can use this to get an image of any texture by first drawing that texture into a render
+// texture and then running this procedure.
+//
+// The image is allocated using `allocator`, destroy it using `destroy_image`.
+load_image_from_render_texture :: proc(
+	rt: Render_Texture,
+	allocator := context.allocator,
+	mip_level := 0,
+) -> (Image, bool) #optional_ok
+
 // Create an image of size width * height. This is a CPU-side image. It's essentially just an array
 // of pixels.
 //
@@ -770,6 +787,25 @@ image_blit_fit :: proc(dst: Image, dst_rect: Rect, src: Image, src_rect: Rect)
 
 // Get the full rectangle that spans the image.
 get_image_rect :: proc(img: Image) -> Rect
+
+// Save an image to a file on disk. Choose the file format (PNG, JPG etc) using `format`.
+//
+// The extension of `filename` is irrelevant. `format` is always used.
+save_image_to_file :: proc(
+	img: Image,
+	filename: string,
+	format: Image_File_Format,
+	temp_allocator := context.temp_allocator,
+) -> bool
+
+// Save an image to a byte slice. Choose format using `format`. The byte slice is a complete image
+// that could be written straight to a file on disk.
+save_image_to_bytes :: proc(
+	img: Image,
+	format: Image_File_Format,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> ([]u8, bool) #optional_ok
 
 //-------//
 // AUDIO //
@@ -1751,6 +1787,14 @@ Image :: struct {
 	pixels: []Color,
 	width: int,
 	height: int,
+}
+
+Image_File_Format :: enum {
+	PNG,
+	QOI,
+	TGA,
+	BMP,
+	JPEG,
 }
 
 Camera :: struct {

@@ -34,6 +34,7 @@ RENDER_BACKEND_GL :: Render_Backend_Interface {
 	load_shader = gl_load_shader,
 	destroy_shader = gl_destroy_shader,
 	read_backbuffer = gl_read_backbuffer,
+	read_render_texture = gl_read_render_texture,
 
 	get_depth_clip_range = gl_get_depth_clip_range,
 }
@@ -960,6 +961,41 @@ gl_read_backbuffer :: proc(s: ^GL_State, pixels: []u8) -> bool {
 	}
 
 	return true
+}
+
+gl_read_render_texture :: proc(
+	s: ^GL_State,
+	th: Render_Backend_Texture,
+	mip_level: int,
+	width: int,
+	height: int,
+	pixels: []f32,
+) -> bool {
+	tex := hm.get(&s.textures, th)
+
+	if tex == nil || len(pixels) != width * height * 4 {
+		return false
+	}
+
+	framebuffer: u32
+	gl.GenFramebuffers(1, &framebuffer)
+	gl.BindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+	gl.FramebufferTexture2D(
+		gl.FRAMEBUFFER,
+		gl.COLOR_ATTACHMENT0,
+		gl.TEXTURE_2D,
+		tex.id,
+		i32(mip_level),
+	)
+	ok := gl.CheckFramebufferStatus(gl.FRAMEBUFFER) == gl.FRAMEBUFFER_COMPLETE
+
+	if ok {
+		gl.ReadPixels(0, 0, i32(width), i32(height), gl.RGBA, gl.FLOAT, raw_data(pixels))
+	}
+
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.DeleteFramebuffers(1, &framebuffer)
+	return ok
 }
 
 gl_get_depth_clip_range :: proc() -> (min: f32, max: f32) {

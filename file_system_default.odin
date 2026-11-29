@@ -32,7 +32,18 @@ read_entire_file :: proc(path: string, allocator: runtime.Allocator) -> ([]u8, b
 		return {}, false
 	}
 
-	return content, true	
+	return content, true
+}
+
+write_entire_file :: proc(path: string, data: []u8) -> bool {
+	err := os.write_entire_file(path, data)
+
+	if err != nil {
+		log.errorf("Failed writing file %v. Error: %v", path, err)
+		return false
+	}
+
+	return true
 }
 
 File :: os.File

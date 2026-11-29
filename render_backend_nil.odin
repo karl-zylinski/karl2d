@@ -26,6 +26,7 @@ RENDER_BACKEND_NIL :: Render_Backend_Interface {
 	load_shader = rbnil_load_shader,
 	destroy_shader = rbnil_destroy_shader,
 	read_backbuffer = rbnil_read_backbuffer,
+	read_render_texture = rbnil_read_render_texture,
 
 	get_depth_clip_range = rbnil_get_depth_clip_range,
 }
@@ -147,6 +148,17 @@ rbnil_destroy_shader :: proc(s: ^RBNil_State, h: Shader_Handle) {
 }
 
 rbnil_read_backbuffer :: proc(s: ^RBNil_State, pixels: []u8) -> bool {
+	return false
+}
+
+rbnil_read_render_texture :: proc(
+	s: ^RBNil_State,
+	th: Render_Backend_Texture,
+	mip_level: int,
+	width: int,
+	height: int,
+	pixels: []f32,
+) -> bool {
 	return false
 }
 

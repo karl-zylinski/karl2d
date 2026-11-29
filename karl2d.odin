@@ -25,6 +25,7 @@ import "core:image/jpeg"
 import "core:image/bmp"
 import "core:image/png"
 import "core:image/tga"
+import "core:image/qoi"
 
 import hm "core:container/handle_map"
 
@@ -931,48 +932,6 @@ draw_current_batch :: proc() {
 	s.draw_call_changes = DRAW_CALL_CHANGE_ALL
 	s.vertex_buffer_cpu_used = 0
 	free_all(s.batch_allocator)
-}
-
-// Read the backbuffer (take a screenshot) of the game. The Image needs to be the same size as the
-// backbuffer,
-read_backbuffer :: proc(image: Image) -> bool {
-	width := get_screen_width()
-	height := get_screen_height()
-
-	if image.width != width {
-		log.errorf(
-			"Failed reading backbuffer: The image is %v x %v, but the backbuffer is %v x %v",
-			image.width,
-			image.height,
-			width,
-			height,
-		)
-		return false
-	}
-
-	if image.height != height {
-		log.errorf(
-			"Failed reading backbuffer: The image is %v x %v, but the backbuffer is %v x %v",
-			image.width,
-			image.height,
-			width,
-			height,
-		)
-		return false
-	}
-
-	if len(image.pixels) != width * height {
-		log.errorf(
-			"Failed reading backbuffer: The image is %v x %v, but it has %v pixels",
-			image.width,
-			image.height,
-			len(image.pixels),
-		)
-		return false
-	}
-
-	draw_current_batch()
-	return s.rb.read_backbuffer(s.rb_state, slice.reinterpret([]u8, image.pixels))
 }
 
 //-------//
@@ -2972,6 +2931,10 @@ load_image_from_bytes :: proc(
 		return {}, false
 	}
 
+	if img.channels == 3 {
+		image.alpha_add_if_missing(img)
+	}
+
 	if img.depth != 8 || img.channels != 4 {
 		log.errorf(
 			"Error loading image: expected 8-bit RGBA, got %v-bit with %v channels",
@@ -2992,6 +2955,86 @@ load_image_from_bytes :: proc(
 
 	image.destroy(img, temp_allocator)
 	return res, true
+}
+
+// Load the current contents of the screen into an image. This will ask the GPU to read back the
+// contents. It may not be particulary fast. It can be used to create "screenshots".
+//
+// This will cause the current batch to be drawn before the screen is read.
+//
+// The image is allocated using `allocator`, destroy it using `destroy_image`.
+load_image_from_screen :: proc(allocator := context.allocator) -> (Image, bool) #optional_ok {
+	img := create_image(get_screen_width(), get_screen_height(), allocator)
+	draw_current_batch()
+
+	if !s.rb.read_backbuffer(s.rb_state, slice.reinterpret([]u8, img.pixels)) {
+		log.error("Failed loading image from screen")
+		destroy_image(img, allocator)
+		return {}, false
+	}
+
+	return img, true
+}
+
+// Load the contents of a render texture into an image. On some render backends, this may can be an
+// expensive operation.
+//
+// You can use this to get an image of any texture by first drawing that texture into a render
+// texture and then running this procedure.
+//
+// The image is allocated using `allocator`, destroy it using `destroy_image`.
+load_image_from_render_texture :: proc(
+	rt: Render_Texture,
+	allocator := context.allocator,
+	mip_level := 0,
+) -> (Image, bool) #optional_ok {
+	tex := _get_texture_or_error(
+		rt.texture,
+		"Trying to load image from invalid render texture with handle %v",
+		rt.texture,
+	)
+
+	if tex == nil {
+		return {}, false
+	}
+
+	if mip_level < 0 || mip_level >= tex.mip_levels {
+		log.errorf(
+			"Failed loading image from render texture: Mip level %v is not in range 0..<%v",
+			mip_level,
+			tex.mip_levels,
+		)
+		return {}, false
+	}
+
+	width := max(tex.width >> uint(mip_level), 1)
+	height := max(tex.height >> uint(mip_level), 1)
+	draw_current_batch()
+	floats := make([]f32, width*height*4, s.frame_allocator)
+
+	if !s.rb.read_render_texture(s.rb_state, tex.rb_texture, mip_level, width, height, floats) {
+		log.error("Failed loading image from render texture")
+		return {}, false
+	}
+
+	img := create_image(width, height, allocator)
+
+	for y in 0..<height {
+		src_y := tex.flip_y ? height - 1 - y : y
+
+		for x in 0..<width {
+			f := floats[(src_y*width + x)*4:][:4]
+
+			img.pixels[y*width + x] = {
+				u8(clamp(f[0], 0, 1)*255 + 0.5),
+				u8(clamp(f[1], 0, 1)*255 + 0.5),
+				u8(clamp(f[2], 0, 1)*255 + 0.5),
+				u8(clamp(f[3], 0, 1)*255 + 0.5),
+			}
+		}
+	}
+
+	return img, true
 }
 
 // Create an image of size width * height. This is a CPU-side image. It's essentially just an array
@@ -3131,6 +3174,68 @@ get_image_rect :: proc(img: Image) -> Rect {
 		0, 0,
 		f32(img.width), f32(img.height),
 	}
+}
+
+// Save an image to a file on disk. Choose the file format (PNG, JPG etc) using `format`.
+//
+// The extension of `filename` is irrelevant. `format` is always used.
+save_image_to_file :: proc(
+	img: Image,
+	filename: string,
+	format: Image_File_Format,
+	temp_allocator := context.temp_allocator,
+) -> bool {
+	data, data_ok := save_image_to_bytes(img, format, temp_allocator, temp_allocator)
+
+	if !data_ok {
+		return false
+	}
+
+	return write_entire_file(filename, data)
+}
+
+// Save an image to a byte slice. Choose format using `format`. The byte slice is a complete image
+// that could be written straight to a file on disk.
+save_image_to_bytes :: proc(
+	img: Image,
+	format: Image_File_Format,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> ([]u8, bool) #optional_ok {
+	ci := image.Image {
+		width = img.width,
+		height = img.height,
+		channels = 4,
+		depth = 8,
+	}
+
+	ci.pixels = make([dynamic]u8, len(img.pixels)*4, temp_allocator)
+	copy(ci.pixels[:], slice.reinterpret([]u8, img.pixels))
+	out := make([dynamic]u8, allocator)
+	err: image.Error
+
+	switch format {
+	case .PNG:
+		err = png.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	case .QOI:
+		err = qoi.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	case .TGA:
+		err = tga.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	case .BMP:
+		err = bmp.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	case .JPEG:
+		err = jpeg.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	}
+
+	delete(ci.pixels)
+
+	if err != nil {
+		log.errorf("Failed saving image as %v: %v", format, err)
+		delete(out)
+		return {}, false
+	}
+
+	return out[:], true
 }
 
 //-------//
@@ -7551,6 +7656,14 @@ Image :: struct {
 	pixels: []Color,
 	width: int,
 	height: int,
+}
+
+Image_File_Format :: enum {
+	PNG,
+	QOI,
+	TGA,
+	BMP,
+	JPEG,
 }
 
 Camera :: struct {

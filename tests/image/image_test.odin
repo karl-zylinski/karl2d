@@ -1,6 +1,8 @@
 package karl2d_image_test
 
 import k2 "../.."
+import "core:fmt"
+import "core:os"
 import "core:testing"
 
 BG :: k2.Color {10, 20, 30, 255}
@@ -380,6 +382,124 @@ blit_fit_empty_rect_does_nothing :: proc(t: ^testing.T) {
 		BG, BG,
 		BG, BG,
 	})
+}
+
+make_save_source :: proc() -> k2.Image {
+	img := k2.create_image(3, 2)
+	k2.image_set_pixel(img, 0, 0, {255, 0, 0, 255})
+	k2.image_set_pixel(img, 1, 0, {0, 255, 0, 255})
+	k2.image_set_pixel(img, 2, 0, {0, 0, 255, 255})
+	k2.image_set_pixel(img, 0, 1, {10, 20, 30, 128})
+	k2.image_set_pixel(img, 1, 1, {255, 255, 255, 0})
+	k2.image_set_pixel(img, 2, 1, {200, 100, 50, 255})
+	return img
+}
+
+expect_round_trip :: proc(t: ^testing.T, format: k2.Image_File_Format, keeps_alpha := true) {
+	src := make_save_source()
+	defer k2.destroy_image(src)
+	expected := make([]k2.Color, len(src.pixels), context.temp_allocator)
+
+	for p, i in src.pixels {
+		expected[i] = keeps_alpha ? p : {p.r, p.g, p.b, 255}
+	}
+
+	data, data_ok := k2.save_image_to_bytes(src, format)
+	defer delete(data)
+
+	if !testing.expectf(t, data_ok, "saving as %v failed", format) {
+		return
+	}
+
+	loaded, loaded_ok := k2.load_image_from_bytes(data)
+	defer k2.destroy_image(loaded)
+
+	if !testing.expectf(t, loaded_ok, "loading saved %v failed", format) {
+		return
+	}
+
+	testing.expect_value(t, loaded.width, src.width)
+	testing.expect_value(t, loaded.height, src.height)
+	expect_pixels(t, loaded, expected)
+}
+
+@(test)
+save_png_round_trip :: proc(t: ^testing.T) {
+	expect_round_trip(t, .PNG)
+}
+
+@(test)
+save_qoi_round_trip :: proc(t: ^testing.T) {
+	expect_round_trip(t, .QOI)
+}
+
+@(test)
+save_tga_round_trip :: proc(t: ^testing.T) {
+	expect_round_trip(t, .TGA)
+}
+
+@(test)
+save_bmp_round_trip :: proc(t: ^testing.T) {
+	expect_round_trip(t, .BMP, keeps_alpha = false)
+}
+
+@(test)
+save_jpeg_loads_back :: proc(t: ^testing.T) {
+	src := k2.create_image(16, 16)
+	defer k2.destroy_image(src)
+	k2.image_fill(src, {200, 100, 50, 255})
+
+	data, data_ok := k2.save_image_to_bytes(src, .JPEG)
+	defer delete(data)
+
+	if !testing.expect(t, data_ok, "saving as JPEG failed") {
+		return
+	}
+
+	loaded, loaded_ok := k2.load_image_from_bytes(data)
+	defer k2.destroy_image(loaded)
+
+	if !testing.expect(t, loaded_ok, "loading saved JPEG failed") {
+		return
+	}
+
+	testing.expect_value(t, loaded.width, 16)
+	testing.expect_value(t, loaded.height, 16)
+	got := k2.image_get_pixel(loaded, 8, 8)
+
+	for c, i in got.rgb {
+		testing.expectf(t, abs(int(c) - int(src.pixels[0][i])) <= 4,
+			"channel %v: expected about %v, got %v", i, src.pixels[0][i], c)
+	}
+}
+
+@(test)
+save_to_file_round_trip :: proc(t: ^testing.T) {
+	dir, dir_err := os.temp_directory(context.temp_allocator)
+
+	if !testing.expect_value(t, dir_err, nil) {
+		return
+	}
+
+	src := make_save_source()
+	defer k2.destroy_image(src)
+
+	for format in ([]k2.Image_File_Format{.PNG, .QOI, .TGA}) {
+		name := fmt.tprintf("k2_image_test_%v", format)
+		path, _ := os.join_path({dir, name}, context.temp_allocator)
+		defer os.remove(path)
+
+		if !testing.expectf(t, k2.save_image_to_file(src, path, format), "saving %v failed", path) {
+			continue
+		}
+
+		loaded, loaded_ok := k2.load_image_from_file(path)
+		defer k2.destroy_image(loaded)
+
+		if testing.expectf(t, loaded_ok, "loading %v failed", path) {
+			expect_pixels(t, loaded, src.pixels)
+		}
+	}
 }
 
 @(test)

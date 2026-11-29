@@ -150,16 +150,6 @@ run_on_device :: proc() {
 		}
 
 		k2.update()
-		width := k2.get_screen_width()
-		height := k2.get_screen_height()
-		pixels := make([]u8, width * height * 4, context.temp_allocator)
-
-		image := k2.Image {
-			pixels = slice.reinterpret([]k2.Color, pixels),
-			width = width,
-			height = height,
-		}
-
 		count += 1
 		compiled, compiled_ok := k2.compile_shader_from_bytes(
 			f.data,
@@ -192,9 +182,19 @@ run_on_device :: proc() {
 		k2.set_render_texture(nil)
 		k2.clear(k2.BLACK)
 		k2.draw_texture(render_texture.texture, { 0, 0 })
-		read_ok := k2.read_backbuffer(image)
+		screen, read_ok := k2.load_image_from_screen(context.temp_allocator)
 		k2.present()
 		k2.destroy_shader(shd)
+
+		if !read_ok {
+			log.errorf("SHADERTEST %s FAILED TO READ SCREEN", f.name)
+			failures += 1
+			free_all(context.temp_allocator)
+			continue
+		}
+
+		pixels := slice.reinterpret([]u8, screen.pixels)
+		width := screen.width
 		bad := 0
 		bad_cells: bit_set[0..<16]
 
@@ -306,14 +306,6 @@ main :: proc() {
 		tex,
 		k2.Texture_Sampler { scale_up_filter = .Point, scale_down_filter = .Point },
 	)
-	pixels := make([]u8, SIZE * SIZE * 4)
-
-	image := k2.Image {
-		pixels = slice.reinterpret([]k2.Color, pixels),
-		width = SIZE,
-		height = SIZE,
-	}
-
 	failures := 0
 	count := 0
 
@@ -354,11 +346,14 @@ main :: proc() {
 
 		k2.draw_texture_ex(tex, { 0, 0, 8, 8 }, { 0, 0, SIZE, SIZE }, {}, 0)
 
-		if !k2.read_backbuffer(image) {
-			fmt.eprintln("Cannot read the backbuffer")
+		screen, read_ok := k2.load_image_from_screen(context.temp_allocator)
+
+		if !read_ok {
+			fmt.eprintln("Cannot read the screen")
 			os.exit(1)
 		}
 
+		pixels := slice.reinterpret([]u8, screen.pixels)
 		k2.present()
 		k2.set_shader(nil)
 		k2.destroy_shader(shd)
