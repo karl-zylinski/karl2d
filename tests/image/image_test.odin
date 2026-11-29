@@ -43,9 +43,10 @@ make_source :: proc() -> k2.Image {
 }
 
 @(test)
-create_image_fills_with_color :: proc(t: ^testing.T) {
-	img := k2.create_image(3, 2, BG)
+image_fill_fills_whole_image :: proc(t: ^testing.T) {
+	img := k2.create_image(3, 2)
 	defer k2.destroy_image(img)
+	k2.image_fill(img, BG)
 
 	testing.expect_value(t, img.width, 3)
 	testing.expect_value(t, img.height, 2)
@@ -57,7 +58,7 @@ create_image_fills_with_color :: proc(t: ^testing.T) {
 }
 
 @(test)
-create_image_without_color_is_zero :: proc(t: ^testing.T) {
+create_image_is_zero :: proc(t: ^testing.T) {
 	img := k2.create_image(2, 2)
 	defer k2.destroy_image(img)
 
@@ -69,8 +70,9 @@ create_image_without_color_is_zero :: proc(t: ^testing.T) {
 
 @(test)
 set_and_get_pixel :: proc(t: ^testing.T) {
-	img := k2.create_image(3, 3, BG)
+	img := k2.create_image(3, 3)
 	defer k2.destroy_image(img)
+	k2.image_fill(img, BG)
 
 	k2.image_set_pixel(img, 0, 0, P)
 	k2.image_set_pixel(img, 2, 1, P)
@@ -85,8 +87,9 @@ set_and_get_pixel :: proc(t: ^testing.T) {
 
 @(test)
 pixels_outside_are_ignored :: proc(t: ^testing.T) {
-	img := k2.create_image(2, 2, BG)
+	img := k2.create_image(2, 2)
 	defer k2.destroy_image(img)
+	k2.image_fill(img, BG)
 
 	k2.image_set_pixel(img, -1, 0, P)
 	k2.image_set_pixel(img, 0, -1, P)
@@ -106,8 +109,9 @@ pixels_outside_are_ignored :: proc(t: ^testing.T) {
 
 @(test)
 fill_rect_inside :: proc(t: ^testing.T) {
-	img := k2.create_image(4, 3, BG)
+	img := k2.create_image(4, 3)
 	defer k2.destroy_image(img)
+	k2.image_fill(img, BG)
 
 	k2.image_fill_rect(img, {1, 1, 2, 1}, FILL)
 
@@ -120,8 +124,9 @@ fill_rect_inside :: proc(t: ^testing.T) {
 
 @(test)
 fill_rect_is_clipped :: proc(t: ^testing.T) {
-	img := k2.create_image(4, 3, BG)
+	img := k2.create_image(4, 3)
 	defer k2.destroy_image(img)
+	k2.image_fill(img, BG)
 
 	k2.image_fill_rect(img, {-2, -1, 4, 2}, FILL)
 	k2.image_fill_rect(img, {3, 2, 10, 10}, FILL)
@@ -135,8 +140,9 @@ fill_rect_is_clipped :: proc(t: ^testing.T) {
 
 @(test)
 fill_rect_outside_does_nothing :: proc(t: ^testing.T) {
-	img := k2.create_image(2, 2, BG)
+	img := k2.create_image(2, 2)
 	defer k2.destroy_image(img)
+	k2.image_fill(img, BG)
 
 	k2.image_fill_rect(img, {-5, 0, 5, 2}, FILL)
 	k2.image_fill_rect(img, {2, 0, 3, 2}, FILL)
@@ -150,8 +156,9 @@ fill_rect_outside_does_nothing :: proc(t: ^testing.T) {
 
 @(test)
 blit_inside :: proc(t: ^testing.T) {
-	dst := k2.create_image(4, 3, BG)
+	dst := k2.create_image(4, 3)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -166,8 +173,9 @@ blit_inside :: proc(t: ^testing.T) {
 
 @(test)
 blit_clipped_top_left :: proc(t: ^testing.T) {
-	dst := k2.create_image(3, 3, BG)
+	dst := k2.create_image(3, 3)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -182,8 +190,9 @@ blit_clipped_top_left :: proc(t: ^testing.T) {
 
 @(test)
 blit_clipped_bottom_right :: proc(t: ^testing.T) {
-	dst := k2.create_image(3, 3, BG)
+	dst := k2.create_image(3, 3)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -198,8 +207,9 @@ blit_clipped_bottom_right :: proc(t: ^testing.T) {
 
 @(test)
 blit_outside_does_nothing :: proc(t: ^testing.T) {
-	dst := k2.create_image(2, 2, BG)
+	dst := k2.create_image(2, 2)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -214,8 +224,9 @@ blit_outside_does_nothing :: proc(t: ^testing.T) {
 
 @(test)
 blit_rect_copies_part_of_source :: proc(t: ^testing.T) {
-	dst := k2.create_image(3, 2, BG)
+	dst := k2.create_image(3, 2)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -230,8 +241,9 @@ blit_rect_copies_part_of_source :: proc(t: ^testing.T) {
 
 @(test)
 blit_rect_outside_source_is_clipped :: proc(t: ^testing.T) {
-	dst := k2.create_image(3, 3, BG)
+	dst := k2.create_image(3, 3)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -246,8 +258,9 @@ blit_rect_outside_source_is_clipped :: proc(t: ^testing.T) {
 
 @(test)
 blit_fit_same_size_copies :: proc(t: ^testing.T) {
-	dst := k2.create_image(3, 3, BG)
+	dst := k2.create_image(3, 3)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -262,8 +275,9 @@ blit_fit_same_size_copies :: proc(t: ^testing.T) {
 
 @(test)
 blit_fit_scales_up :: proc(t: ^testing.T) {
-	dst := k2.create_image(4, 4, BG)
+	dst := k2.create_image(4, 4)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -279,8 +293,9 @@ blit_fit_scales_up :: proc(t: ^testing.T) {
 
 @(test)
 blit_fit_scales_unevenly :: proc(t: ^testing.T) {
-	dst := k2.create_image(4, 3, BG)
+	dst := k2.create_image(4, 3)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -296,15 +311,17 @@ blit_fit_scales_unevenly :: proc(t: ^testing.T) {
 
 @(test)
 blit_fit_scales_down :: proc(t: ^testing.T) {
-	src := k2.create_image(4, 4, BG)
+	src := k2.create_image(4, 4)
 	defer k2.destroy_image(src)
+	k2.image_fill(src, BG)
 	k2.image_fill_rect(src, {0, 0, 2, 2}, A)
 	k2.image_fill_rect(src, {2, 0, 2, 2}, B)
 	k2.image_fill_rect(src, {0, 2, 2, 2}, C)
 	k2.image_fill_rect(src, {2, 2, 2, 2}, D)
 
-	dst := k2.create_image(2, 2, BG)
+	dst := k2.create_image(2, 2)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 
 	k2.image_blit_fit(dst, {0, 0, 2, 2}, src, {0, 0, 4, 4})
 
@@ -316,8 +333,9 @@ blit_fit_scales_down :: proc(t: ^testing.T) {
 
 @(test)
 blit_fit_is_clipped :: proc(t: ^testing.T) {
-	dst := k2.create_image(3, 3, BG)
+	dst := k2.create_image(3, 3)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -333,8 +351,9 @@ blit_fit_is_clipped :: proc(t: ^testing.T) {
 
 @(test)
 blit_fit_source_outside_is_skipped :: proc(t: ^testing.T) {
-	dst := k2.create_image(4, 2, BG)
+	dst := k2.create_image(4, 2)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -348,8 +367,9 @@ blit_fit_source_outside_is_skipped :: proc(t: ^testing.T) {
 
 @(test)
 blit_fit_empty_rect_does_nothing :: proc(t: ^testing.T) {
-	dst := k2.create_image(2, 2, BG)
+	dst := k2.create_image(2, 2)
 	defer k2.destroy_image(dst)
+	k2.image_fill(dst, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 
@@ -364,8 +384,9 @@ blit_fit_empty_rect_does_nothing :: proc(t: ^testing.T) {
 
 @(test)
 all_procs_together :: proc(t: ^testing.T) {
-	img := k2.create_image(5, 4, BG)
+	img := k2.create_image(5, 4)
 	defer k2.destroy_image(img)
+	k2.image_fill(img, BG)
 	src := make_source()
 	defer k2.destroy_image(src)
 

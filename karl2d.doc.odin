@@ -737,7 +737,6 @@ load_image_from_bytes :: proc(
 create_image :: proc(
 	width: int,
 	height: int,
-	color := Color{},
 	allocator := context.allocator,
 ) -> Image
 
@@ -750,6 +749,9 @@ image_get_pixel :: proc(img: Image, x: int, y: int) -> Color
 
 // Set a single pixel color at position (x, y).
 image_set_pixel :: proc(img: Image, x: int, y: int, color: Color)
+
+// Fill the entire image with a color
+image_fill :: proc(img: Image, color: Color)
 
 // Fill a rectangle within the image with a color. The origin of the image is the upper-left corner.
 image_fill_rect :: proc(img: Image, rect: Rect, color: Color)
