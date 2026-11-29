@@ -2462,6 +2462,7 @@ State :: struct {
 	current_camera: Maybe(Camera),
 	current_shader: Shader,
 	batch_vertex_offsets: [Shader_Default_Inputs]int,
+	batch_vertex_z_offset: int,
 	current_scissor: Maybe(Rect),
 	current_texture: Texture,
 	textures: hm.Dynamic_Handle_Map(Texture_Object, Texture),

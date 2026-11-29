@@ -7010,6 +7010,10 @@ destroy_shader :: proc(shader: Shader) {
 		}
 	}
 
+	if shader.handle == s.current_shader.handle {
+		set_shader(nil)
+	}
+
 	s.rb.destroy_shader(s.rb_state, shader.handle)
 
 	a := s.allocator
@@ -8408,6 +8412,7 @@ State :: struct {
 	current_camera: Maybe(Camera),
 	current_shader: Shader,
 	batch_vertex_offsets: [Shader_Default_Inputs]int,
+	batch_vertex_z_offset: int,
 	current_scissor: Maybe(Rect),
 	current_texture: Texture,
 	textures: hm.Dynamic_Handle_Map(Texture_Object, Texture),
@@ -9256,14 +9261,27 @@ batch_vertex :: proc(v: Vec2, uv: Vec2, color: Color) {
 _update_batch_vertex_offsets :: proc() {
 	shader := &s.current_shader
 	s.batch_vertex_offsets = shader.default_input_offsets
+	pos_offset := shader.default_input_offsets[.Position]
+	s.batch_vertex_z_offset = -1
+
+	if s.depth_test && pos_offset != -1 {
+		s.batch_vertex_z_offset = pos_offset + size_of(Vec2)
+	}
+
 	input_offset: int
 
 	for &input in shader.inputs {
-		if shader.input_overrides[input.register].used != 0 {
+		override_size := shader.input_overrides[input.register].used
+
+		if override_size != 0 {
 			for &d in s.batch_vertex_offsets {
 				if d == input_offset {
 					d = -1
 				}
+			}
+
+			if input_offset == pos_offset && override_size > size_of(Vec2) {
+				s.batch_vertex_z_offset = -1
 			}
 		}
 
@@ -9281,7 +9299,7 @@ batch_vertices :: proc(positions: []Vec2, uvs: []Vec2, color: Color) {
 	pos_offset := s.batch_vertex_offsets[.Position]
 	uv_offset := s.batch_vertex_offsets[.UV]
 	color_offset := s.batch_vertex_offsets[.Color]
-	write_z := s.depth_test && pos_offset != -1
+	z_offset := s.batch_vertex_z_offset
 	z := s.z
 
 	#no_bounds_check for i in 0..<len(positions) {
@@ -9292,8 +9310,8 @@ batch_vertices :: proc(positions: []Vec2, uvs: []Vec2, color: Color) {
 			(^Vec2)(&vertex[pos_offset])^ = positions[i]
 		}
 
-		if write_z {
-			(^f32)(&vertex[pos_offset + size_of(Vec2)])^ = z
+		if z_offset != -1 {
+			(^f32)(&vertex[z_offset])^ = z
 		}
 
 		if uv_offset != -1 {
