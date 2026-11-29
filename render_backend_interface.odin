@@ -137,6 +137,15 @@ Render_Backend_Interface :: struct #all_or_none {
 	destroy_shader: proc(s: ^Render_Backend_State, shader: Shader_Handle),
 	read_backbuffer: proc(s: ^Render_Backend_State, pixels: []u8) -> bool,
 
+	read_render_texture: proc(
+		s: ^Render_Backend_State,
+		texture: Render_Backend_Texture,
+		mip_level: int,
+		width: int,
+		height: int,
+		pixels: []f32,
+	) -> bool,
+
 	resize_swapchain: proc(s: ^Render_Backend_State, width, height: int),
 
 	// The z range the backend's clip space uses, so the projection matrix can map the user's

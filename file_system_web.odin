@@ -13,6 +13,11 @@ read_entire_file :: proc(path: string, allocator: runtime.Allocator) -> ([]u8, b
 	return {}, false
 }
 
+write_entire_file :: proc(path: string, data: []u8) -> bool {
+	log.error("Writing files is currently not supported on this platform.")
+	return false
+}
+
 File :: struct {}
 File_Error :: enum {
 	Unsupported_On_Web,

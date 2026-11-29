@@ -25,6 +25,7 @@ import "core:image/jpeg"
 import "core:image/bmp"
 import "core:image/png"
 import "core:image/tga"
+import "core:image/qoi"
 
 import hm "core:container/handle_map"
 
@@ -92,9 +93,8 @@ init :: proc(
 
 	// Web has small icon because it doesn't ever show a bigger one.
 	DEFAULT_ICON_SIZE :: 256 when ODIN_OS != .JS else 64
-	default_icon := make_karl2d_icon(DEFAULT_ICON_SIZE)
+	default_icon := make_karl2d_icon(DEFAULT_ICON_SIZE, s.frame_allocator)
 	pf.set_window_icon(s.pf_state, default_icon)
-	destroy_image(default_icon)
 
 	// This is an OS-independent handle that we can pass to any rendering backend. It lets the
 	// rendering backend draw into the window.
@@ -932,48 +932,6 @@ draw_current_batch :: proc() {
 	s.draw_call_changes = DRAW_CALL_CHANGE_ALL
 	s.vertex_buffer_cpu_used = 0
 	free_all(s.batch_allocator)
-}
-
-// Read the backbuffer (take a screenshot) of the game. The Image needs to be the same size as the
-// backbuffer,
-read_backbuffer :: proc(image: Image) -> bool {
-	width := get_screen_width()
-	height := get_screen_height()
-
-	if image.width != width {
-		log.errorf(
-			"Failed reading backbuffer: The image is %v x %v, but the backbuffer is %v x %v",
-			image.width,
-			image.height,
-			width,
-			height,
-		)
-		return false
-	}
-
-	if image.height != height {
-		log.errorf(
-			"Failed reading backbuffer: The image is %v x %v, but the backbuffer is %v x %v",
-			image.width,
-			image.height,
-			width,
-			height,
-		)
-		return false
-	}
-
-	if len(image.pixels) != width * height {
-		log.errorf(
-			"Failed reading backbuffer: The image is %v x %v, but it has %v pixels",
-			image.width,
-			image.height,
-			len(image.pixels),
-		)
-		return false
-	}
-
-	draw_current_batch()
-	return s.rb.read_backbuffer(s.rb_state, slice.reinterpret([]u8, image.pixels))
 }
 
 //-------//
@@ -2448,78 +2406,6 @@ load_texture_from_mipmap_images :: proc(images: []Image) -> (Texture, bool) #opt
 	return texture, true
 }
 
-// Load an image from disk into RAM. Supports the same formats as `load_texture_from_file`. The
-// image is always RGBA8 with straight (non-premultiplied) alpha.
-//
-// Use `destroy_image` when you are done with it.
-//
-// The second return value is `true` if the image was loaded correctly. It's optional to handle
-// this error, it will also be logged. In case of failure, the returned `Image` will be empty: it
-// has no pixels and a width and height of zero.
-load_image_from_file :: proc(filename: string) -> (Image, bool) #optional_ok {
-	data, data_ok := read_entire_file(filename, frame_allocator)
-
-	if !data_ok {
-		log.errorf("Failed loading image %s", filename)
-		return {}, false
-	}
-
-	return load_image_from_bytes(data)
-}
-
-// Load an image from a byte slice into RAM, for instance from `#load("my_image.png")`. Supports
-// the same formats as `load_texture_from_bytes`. The image is always RGBA8 with straight
-// (non-premultiplied) alpha.
-//
-// Use `destroy_image` when you are done with it.
-//
-// The second return value is `true` if the image was loaded correctly. It's optional to handle
-// this error, it will also be logged. In case of failure, the returned `Image` will be empty: it
-// has no pixels and a width and height of zero.
-load_image_from_bytes :: proc(bytes: []u8) -> (Image, bool) #optional_ok {
-	img, img_err := image.load_from_bytes(
-		bytes,
-		options = {.alpha_add_if_missing},
-		allocator = s.frame_allocator,
-	)
-
-	if img_err != nil {
-		log.errorf("Error loading image: %v", img_err)
-		return {}, false
-	}
-
-	if img.depth != 8 || img.channels != 4 {
-		log.errorf(
-			"Error loading image: expected 8-bit RGBA, got %v-bit with %v channels",
-			img.depth, img.channels,
-		)
-		image.destroy(img, s.frame_allocator)
-		return {}, false
-	}
-
-	pixels := make([]Color, img.width*img.height, s.allocator)
-	copy(pixels, slice.reinterpret([]Color, img.pixels[:]))
-
-	res := Image {
-		pixels = pixels,
-		width = img.width,
-		height = img.height,
-	}
-
-	image.destroy(img, s.frame_allocator)
-	return res, true
-}
-
-@(deprecated="Use load_image_from_file instead")
-load_image :: proc(filename: string) -> (Image, bool) #optional_ok {
-	return load_image_from_file(filename)
-}
-
-// Destroy an image previously loaded using `load_image_from_file` or `load_image_from_bytes`.
-destroy_image :: proc(img: Image) {
-	delete(img.pixels, s.allocator)
-}
-
 // Returns true if the texture is alive and possible to use. `TEXTURE_NONE` or a destroyed texture
 // will return `false`.
 is_texture_valid :: proc(texture: Texture) -> bool {
@@ -2998,6 +2884,358 @@ _get_texture_or_error :: proc(
 	}
 
 	return tex
+}
+
+//--------//
+// IMAGES //
+//--------//
+
+// Load an image from disk into RAM. Supports the same formats as `load_texture_from_file`. The
+// image is always RGBA8 with straight (non-premultiplied) alpha. The `pixels` field in the returned
+// `Image` is allocated using `allocator`.
+//
+// Use `destroy_image` when you are done with it, or deallocate the `pixels` field with the same
+// allocator that was used to load the image.
+//
+// The second return value is `true` if the image was loaded correctly. In case of failure the
+// returned `Imgae` can still be used, but it's like an empty image of no size.
+load_image_from_file :: proc(
+	filename: string,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> (Image, bool) #optional_ok {
+	data, data_ok := read_entire_file(filename, temp_allocator)
+
+	if !data_ok {
+		log.errorf("Failed loading image %s", filename)
+		return {}, false
+	}
+
+	return load_image_from_bytes(data, allocator, temp_allocator)
+}
+
+// Like `load_image_from_file` but take an slice of bytes instead of a filename.
+load_image_from_bytes :: proc(
+	bytes: []u8,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> (Image, bool) #optional_ok {
+	img, img_err := image.load_from_bytes(
+		bytes,
+		options = {.alpha_add_if_missing},
+		allocator = temp_allocator,
+	)
+
+	if img_err != nil {
+		log.errorf("Error loading image: %v", img_err)
+		return {}, false
+	}
+
+	if img.channels == 3 {
+		image.alpha_add_if_missing(img)
+	}
+
+	if img.depth != 8 || img.channels != 4 {
+		log.errorf(
+			"Error loading image: expected 8-bit RGBA, got %v-bit with %v channels",
+			img.depth, img.channels,
+		)
+		image.destroy(img, temp_allocator)
+		return {}, false
+	}
+
+	pixels := make([]Color, img.width*img.height, allocator)
+	copy(pixels, slice.reinterpret([]Color, img.pixels[:]))
+
+	res := Image {
+		pixels = pixels,
+		width = img.width,
+		height = img.height,
+	}
+
+	image.destroy(img, temp_allocator)
+	return res, true
+}
+
+// Load the current contents of the screen into an image. This will ask the GPU to read back the
+// contents. It may not be particulary fast. It can be used to create "screenshots".
+//
+// This will cause the current batch to be drawn before the screen is read.
+//
+// The image is allocated using `allocator`, destroy it using `destroy_image`.
+load_image_from_screen :: proc(allocator := context.allocator) -> (Image, bool) #optional_ok {
+	img := create_image(get_screen_width(), get_screen_height(), allocator)
+	draw_current_batch()
+
+	if !s.rb.read_backbuffer(s.rb_state, slice.reinterpret([]u8, img.pixels)) {
+		log.error("Failed loading image from screen")
+		destroy_image(img, allocator)
+		return {}, false
+	}
+
+	return img, true
+}
+
+// Load the contents of a render texture into an image. On some render backends, this may can be an
+// expensive operation.
+//
+// You can use this to get an image of any texture by first drawing that texture into a render
+// texture and then running this procedure.
+//
+// The image is allocated using `allocator`, destroy it using `destroy_image`.
+load_image_from_render_texture :: proc(
+	rt: Render_Texture,
+	allocator := context.allocator,
+	mip_level := 0,
+) -> (Image, bool) #optional_ok {
+	tex := _get_texture_or_error(
+		rt.texture,
+		"Trying to load image from invalid render texture with handle %v",
+		rt.texture,
+	)
+
+	if tex == nil {
+		return {}, false
+	}
+
+	if mip_level < 0 || mip_level >= tex.mip_levels {
+		log.errorf(
+			"Failed loading image from render texture: Mip level %v is not in range 0..<%v",
+			mip_level,
+			tex.mip_levels,
+		)
+		return {}, false
+	}
+
+	width := max(tex.width >> uint(mip_level), 1)
+	height := max(tex.height >> uint(mip_level), 1)
+	draw_current_batch()
+	floats := make([]f32, width*height*4, s.frame_allocator)
+
+	if !s.rb.read_render_texture(s.rb_state, tex.rb_texture, mip_level, width, height, floats) {
+		log.error("Failed loading image from render texture")
+		return {}, false
+	}
+
+	img := create_image(width, height, allocator)
+
+	for y in 0..<height {
+		src_y := tex.flip_y ? height - 1 - y : y
+
+		for x in 0..<width {
+			f := floats[(src_y*width + x)*4:][:4]
+
+			img.pixels[y*width + x] = {
+				u8(clamp(f[0], 0, 1)*255 + 0.5),
+				u8(clamp(f[1], 0, 1)*255 + 0.5),
+				u8(clamp(f[2], 0, 1)*255 + 0.5),
+				u8(clamp(f[3], 0, 1)*255 + 0.5),
+			}
+		}
+	}
+
+	return img, true
+}
+
+// Create an image of size width * height. This is a CPU-side image. It's essentially just an array
+// of pixels.
+//
+// The `pixels` slice inside the return value is allocated using `allocator`.
+//
+// Destroy the return value using `destroy_image` when you no longer need it, alternatively just
+// deallocate the `pixels` slice within the return value.
+create_image :: proc(
+	width: int,
+	height: int,
+	allocator := context.allocator,
+) -> Image {
+	pixels := make([]Color, width*height, allocator)
+
+	return {
+		pixels = pixels,
+		width = width,
+		height = height,
+	}
+}
+
+// Destroy an image previously loaded using `create_image`, `load_image_from_file` or
+// `load_image_from_bytes`. You can also just delete `img.pixels` yourself.
+destroy_image :: proc(img: Image, allocator := context.allocator) {
+	delete(img.pixels, allocator)
+}
+
+// Get a single pixel color from the image, at position (x, y).
+image_get_pixel :: proc(img: Image, x: int, y: int) -> Color {
+	if x < 0 || y < 0 || x >= img.width || y >= img.height {
+		return {}
+	}
+
+	return img.pixels[y*img.width + x]
+}
+
+// Set a single pixel color at position (x, y).
+image_set_pixel :: proc(img: Image, x: int, y: int, color: Color) {
+	if x < 0 || y < 0 || x >= img.width || y >= img.height {
+		return
+	}
+
+	img.pixels[y*img.width + x] = color
+}
+
+// Fill the entire image with a color
+image_fill :: proc(img: Image, color: Color) {
+	image_fill_rect(img, get_image_rect(img), color)
+}
+
+// Fill a rectangle within the image with a color. The origin of the image is the upper-left corner.
+image_fill_rect :: proc(img: Image, rect: Rect, color: Color) {
+	x0 := max(int(rect.x), 0)
+	y0 := max(int(rect.y), 0)
+	x1 := min(int(rect.x + rect.w), img.width)
+	y1 := min(int(rect.y + rect.h), img.height)
+
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+
+	for y in y0..<y1 {
+		slice.fill(img.pixels[y*img.width + x0:y*img.width + x1], color)
+	}
+}
+
+// Copy the image `src` into `dst` at position `dst_pos`.
+image_blit :: proc(dst: Image, dst_pos: Vec2, src: Image) {
+	image_blit_rect(dst, dst_pos, src, {0, 0, f32(src.width), f32(src.height)})
+}
+
+// Copy a part of image `src` into `dst`. The part of `src` is defined by `src_rect`. The position
+// in `dst` is `dst_pos`.
+image_blit_rect :: proc(dst: Image, dst_pos: Vec2, src: Image, src_rect: Rect) {
+	sx0 := int(src_rect.x)
+	sy0 := int(src_rect.y)
+	sx1 := int(src_rect.x + src_rect.w)
+	sy1 := int(src_rect.y + src_rect.h)
+	dx := int(dst_pos.x) - sx0
+	dy := int(dst_pos.y) - sy0
+
+	cx0 := max(sx0, 0, -dx)
+	cy0 := max(sy0, 0, -dy)
+	cx1 := min(sx1, src.width, dst.width - dx)
+	cy1 := min(sy1, src.height, dst.height - dy)
+
+	if cx0 >= cx1 || cy0 >= cy1 {
+		return
+	}
+
+	for y in cy0..<cy1 {
+		src_row := src.pixels[y*src.width + cx0:y*src.width + cx1]
+		dst_start := (y + dy)*dst.width + cx0 + dx
+		copy(dst.pixels[dst_start:dst_start + len(src_row)], src_row)
+	}
+}
+
+// Copy a part of image `src` into `dst`. The part of `src` is defined by `src_rect` and it will be
+// copied into `dst` as defined by `dst_rect`. This will rescale the image (point filtering) if
+// `dst_rect` and `src_rect` differ in size.
+image_blit_fit :: proc(dst: Image, dst_rect: Rect, src: Image, src_rect: Rect) {
+	if dst_rect.w <= 0 || dst_rect.h <= 0 {
+		return
+	}
+
+	x0 := max(int(dst_rect.x), 0)
+	y0 := max(int(dst_rect.y), 0)
+	x1 := min(int(dst_rect.x + dst_rect.w), dst.width)
+	y1 := min(int(dst_rect.y + dst_rect.h), dst.height)
+	scale_x := src_rect.w / dst_rect.w
+	scale_y := src_rect.h / dst_rect.h
+
+	for y in y0..<y1 {
+		sy := int(math.floor(src_rect.y + (f32(y) - dst_rect.y + 0.5)*scale_y))
+
+		if sy < 0 || sy >= src.height {
+			continue
+		}
+
+		for x in x0..<x1 {
+			sx := int(math.floor(src_rect.x + (f32(x) - dst_rect.x + 0.5)*scale_x))
+
+			if sx < 0 || sx >= src.width {
+				continue
+			}
+
+			dst.pixels[y*dst.width + x] = src.pixels[sy*src.width + sx]
+		}
+	}
+}
+
+// Get the full rectangle that spans the image.
+get_image_rect :: proc(img: Image) -> Rect {
+	return {
+		0, 0,
+		f32(img.width), f32(img.height),
+	}
+}
+
+// Save an image to a file on disk. Choose the file format (PNG, JPG etc) using `format`.
+//
+// The extension of `filename` is irrelevant. `format` is always used.
+save_image_to_file :: proc(
+	img: Image,
+	filename: string,
+	format: Image_File_Format,
+	temp_allocator := context.temp_allocator,
+) -> bool {
+	data, data_ok := save_image_to_bytes(img, format, temp_allocator, temp_allocator)
+
+	if !data_ok {
+		return false
+	}
+
+	return write_entire_file(filename, data)
+}
+
+// Save an image to a byte slice. Choose format using `format`. The byte slice is a complete image
+// that could be written straight to a file on disk.
+save_image_to_bytes :: proc(
+	img: Image,
+	format: Image_File_Format,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> ([]u8, bool) #optional_ok {
+	ci := image.Image {
+		width = img.width,
+		height = img.height,
+		channels = 4,
+		depth = 8,
+	}
+
+	ci.pixels = make([dynamic]u8, len(img.pixels)*4, temp_allocator)
+	copy(ci.pixels[:], slice.reinterpret([]u8, img.pixels))
+	out := make([dynamic]u8, allocator)
+	err: image.Error
+
+	switch format {
+	case .PNG:
+		err = png.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	case .QOI:
+		err = qoi.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	case .TGA:
+		err = tga.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	case .BMP:
+		err = bmp.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	case .JPEG:
+		err = jpeg.save_to_buffer(&out, &ci, allocator = temp_allocator)
+	}
+
+	delete(ci.pixels)
+
+	if err != nil {
+		log.errorf("Failed saving image as %v: %v", format, err)
+		delete(out)
+		return {}, false
+	}
+
+	return out[:], true
 }
 
 //-------//
@@ -6986,7 +7224,7 @@ camera_world_matrix :: proc(c: Camera) -> Mat4 {
 // `init` uses this procedure for the default window icon.
 //
 // Use `destroy_image` when you no longer need the image.
-make_karl2d_icon :: proc(size: int) -> Image {
+make_karl2d_icon :: proc(size: int, allocator := context.allocator) -> Image {
 	art := [16][16]u8 {
 		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -7012,7 +7250,7 @@ make_karl2d_icon :: proc(size: int) -> Image {
 		{127, 6, 34, 255},  // dark red
 	}
 
-	pixels := make([]Color, size*size, s.allocator)
+	pixels := make([]Color, size*size, allocator)
 
 	for y in 0..<size {
 		for x in 0..<size {
@@ -7031,7 +7269,7 @@ make_karl2d_icon :: proc(size: int) -> Image {
 // art that is 30x10 pixels large. So a width that is divisible by 30 is recommended.
 //
 // Use `destroy_image` when you no longer need the image.
-make_karl2d_logo :: proc(width: int) -> Image {
+make_karl2d_logo :: proc(width: int, allocator := context.allocator) -> Image {
 	art := [10][30]u8 {
 		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 		{0, 2, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 2, 2, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 2, 2, 2, 0, 0},
@@ -7053,7 +7291,7 @@ make_karl2d_logo :: proc(width: int) -> Image {
 		{127, 6, 34, 255},  // dark red
 	}
 
-	pixels := make([]Color, width*height, s.allocator)
+	pixels := make([]Color, width*height, allocator)
 
 	for y in 0..<height {
 		for x in 0..<width {
@@ -7418,6 +7656,14 @@ Image :: struct {
 	pixels: []Color,
 	width: int,
 	height: int,
+}
+
+Image_File_Format :: enum {
+	PNG,
+	QOI,
+	TGA,
+	BMP,
+	JPEG,
 }
 
 Camera :: struct {

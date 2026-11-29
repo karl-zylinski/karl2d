@@ -240,10 +240,6 @@ set_window_icon :: proc(image: Image) -> bool
 // `VERTEX_BUFFER_MAX / shader.vertex_size`. Running out of room flushes the batch automatically.
 draw_current_batch :: proc()
 
-// Read the backbuffer (take a screenshot) of the game. The Image needs to be the same size as the
-// backbuffer,
-read_backbuffer :: proc(image: Image) -> bool
-
 //-------//
 // INPUT //
 //-------//
@@ -592,30 +588,6 @@ load_texture_from_image :: proc(
 // `get_mip_level_width`/`get_mip_level_height`.
 load_texture_from_mipmap_images :: proc(images: []Image) -> (Texture, bool) #optional_ok
 
-// Load an image from disk into RAM. Supports the same formats as `load_texture_from_file`. The
-// image is always RGBA8 with straight (non-premultiplied) alpha.
-//
-// Use `destroy_image` when you are done with it.
-//
-// The second return value is `true` if the image was loaded correctly. It's optional to handle
-// this error, it will also be logged. In case of failure, the returned `Image` will be empty: it
-// has no pixels and a width and height of zero.
-load_image_from_file :: proc(filename: string) -> (Image, bool) #optional_ok
-
-// Load an image from a byte slice into RAM, for instance from `#load("my_image.png")`. Supports
-// the same formats as `load_texture_from_bytes`. The image is always RGBA8 with straight
-// (non-premultiplied) alpha.
-//
-// Use `destroy_image` when you are done with it.
-//
-// The second return value is `true` if the image was loaded correctly. It's optional to handle
-// this error, it will also be logged. In case of failure, the returned `Image` will be empty: it
-// has no pixels and a width and height of zero.
-load_image_from_bytes :: proc(bytes: []u8) -> (Image, bool) #optional_ok
-
-// Destroy an image previously loaded using `load_image_from_file` or `load_image_from_bytes`.
-destroy_image :: proc(img: Image)
-
 // Returns true if the texture is alive and possible to use. `TEXTURE_NONE` or a destroyed texture
 // will return `false`.
 is_texture_valid :: proc(texture: Texture) -> bool
@@ -724,6 +696,116 @@ set_default_texture_sampler :: proc(sampler: Texture_Sampler)
 // Return the default texture sampler. It gets a default value during `init`, but may after that
 // have been changed using `set_default_texture_sampler`.
 get_default_texture_sampler :: proc() -> Texture_Sampler
+
+//--------//
+// IMAGES //
+//--------//
+
+// Load an image from disk into RAM. Supports the same formats as `load_texture_from_file`. The
+// image is always RGBA8 with straight (non-premultiplied) alpha. The `pixels` field in the returned
+// `Image` is allocated using `allocator`.
+//
+// Use `destroy_image` when you are done with it, or deallocate the `pixels` field with the same
+// allocator that was used to load the image.
+//
+// The second return value is `true` if the image was loaded correctly. In case of failure the
+// returned `Imgae` can still be used, but it's like an empty image of no size.
+load_image_from_file :: proc(
+	filename: string,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> (Image, bool) #optional_ok
+
+// Like `load_image_from_file` but take an slice of bytes instead of a filename.
+load_image_from_bytes :: proc(
+	bytes: []u8,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> (Image, bool) #optional_ok
+
+// Load the current contents of the screen into an image. This will ask the GPU to read back the
+// contents. It may not be particulary fast. It can be used to create "screenshots".
+//
+// This will cause the current batch to be drawn before the screen is read.
+//
+// The image is allocated using `allocator`, destroy it using `destroy_image`.
+load_image_from_screen :: proc(allocator := context.allocator) -> (Image, bool) #optional_ok
+
+// Load the contents of a render texture into an image. On some render backends, this may can be an
+// expensive operation.
+//
+// You can use this to get an image of any texture by first drawing that texture into a render
+// texture and then running this procedure.
+//
+// The image is allocated using `allocator`, destroy it using `destroy_image`.
+load_image_from_render_texture :: proc(
+	rt: Render_Texture,
+	allocator := context.allocator,
+	mip_level := 0,
+) -> (Image, bool) #optional_ok
+
+// Create an image of size width * height. This is a CPU-side image. It's essentially just an array
+// of pixels.
+//
+// The `pixels` slice inside the return value is allocated using `allocator`.
+//
+// Destroy the return value using `destroy_image` when you no longer need it, alternatively just
+// deallocate the `pixels` slice within the return value.
+create_image :: proc(
+	width: int,
+	height: int,
+	allocator := context.allocator,
+) -> Image
+
+// Destroy an image previously loaded using `create_image`, `load_image_from_file` or
+// `load_image_from_bytes`. You can also just delete `img.pixels` yourself.
+destroy_image :: proc(img: Image, allocator := context.allocator)
+
+// Get a single pixel color from the image, at position (x, y).
+image_get_pixel :: proc(img: Image, x: int, y: int) -> Color
+
+// Set a single pixel color at position (x, y).
+image_set_pixel :: proc(img: Image, x: int, y: int, color: Color)
+
+// Fill the entire image with a color
+image_fill :: proc(img: Image, color: Color)
+
+// Fill a rectangle within the image with a color. The origin of the image is the upper-left corner.
+image_fill_rect :: proc(img: Image, rect: Rect, color: Color)
+
+// Copy the image `src` into `dst` at position `dst_pos`.
+image_blit :: proc(dst: Image, dst_pos: Vec2, src: Image)
+
+// Copy a part of image `src` into `dst`. The part of `src` is defined by `src_rect`. The position
+// in `dst` is `dst_pos`.
+image_blit_rect :: proc(dst: Image, dst_pos: Vec2, src: Image, src_rect: Rect)
+
+// Copy a part of image `src` into `dst`. The part of `src` is defined by `src_rect` and it will be
+// copied into `dst` as defined by `dst_rect`. This will rescale the image (point filtering) if
+// `dst_rect` and `src_rect` differ in size.
+image_blit_fit :: proc(dst: Image, dst_rect: Rect, src: Image, src_rect: Rect)
+
+// Get the full rectangle that spans the image.
+get_image_rect :: proc(img: Image) -> Rect
+
+// Save an image to a file on disk. Choose the file format (PNG, JPG etc) using `format`.
+//
+// The extension of `filename` is irrelevant. `format` is always used.
+save_image_to_file :: proc(
+	img: Image,
+	filename: string,
+	format: Image_File_Format,
+	temp_allocator := context.temp_allocator,
+) -> bool
+
+// Save an image to a byte slice. Choose format using `format`. The byte slice is a complete image
+// that could be written straight to a file on disk.
+save_image_to_bytes :: proc(
+	img: Image,
+	format: Image_File_Format,
+	allocator := context.allocator,
+	temp_allocator := context.temp_allocator,
+) -> ([]u8, bool) #optional_ok
 
 //-------//
 // AUDIO //
@@ -1442,13 +1524,13 @@ camera_inverse_view_matrix :: proc(c: Camera) -> Mat4
 // `init` uses this procedure for the default window icon.
 //
 // Use `destroy_image` when you no longer need the image.
-make_karl2d_icon :: proc(size: int) -> Image
+make_karl2d_icon :: proc(size: int, allocator := context.allocator) -> Image
 
 // Makes a Karl2D logo that says KARL2D. It will be `width*width/3` pixels. It is created from pixel
 // art that is 30x10 pixels large. So a width that is divisible by 30 is recommended.
 //
 // Use `destroy_image` when you no longer need the image.
-make_karl2d_logo :: proc(width: int) -> Image
+make_karl2d_logo :: proc(width: int, allocator := context.allocator) -> Image
 
 // Choose how drawn colors are mixed with what is already drawn. The default is .Alpha.
 set_blend_mode :: proc(mode: Blend_Mode)
@@ -1705,6 +1787,14 @@ Image :: struct {
 	pixels: []Color,
 	width: int,
 	height: int,
+}
+
+Image_File_Format :: enum {
+	PNG,
+	QOI,
+	TGA,
+	BMP,
+	JPEG,
 }
 
 Camera :: struct {

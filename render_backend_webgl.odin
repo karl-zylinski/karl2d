@@ -31,6 +31,7 @@ RENDER_BACKEND_WEBGL :: Render_Backend_Interface {
 	load_shader = webgl_load_shader,
 	destroy_shader = webgl_destroy_shader,
 	read_backbuffer = webgl_read_backbuffer,
+	read_render_texture = webgl_read_render_texture,
 
 	get_depth_clip_range = webgl_get_depth_clip_range,
 }
@@ -811,7 +812,59 @@ webgl_destroy_shader :: proc(s: ^WebGL_State, h: Shader_Handle) {
 }
 
 webgl_read_backbuffer :: proc(s: ^WebGL_State, pixels: []u8) -> bool {
-	return false
+	row_size := s.width * 4
+
+	if len(pixels) != row_size * s.height {
+		return false
+	}
+
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.ReadPixelsSlice(0, 0, i32(s.width), i32(s.height), gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+	row := make([]u8, row_size, frame_allocator)
+
+	for y in 0..<s.height / 2 {
+		top := pixels[y * row_size:(y + 1) * row_size]
+		bottom := pixels[(s.height - 1 - y) * row_size:(s.height - y) * row_size]
+		copy(row, top)
+		copy(top, bottom)
+		copy(bottom, row)
+	}
+
+	return true
+}
+
+webgl_read_render_texture :: proc(
+	s: ^WebGL_State,
+	th: Render_Backend_Texture,
+	mip_level: int,
+	width: int,
+	height: int,
+	pixels: []f32,
+) -> bool {
+	tex := hm.get(&s.textures, th)
+
+	if tex == nil || len(pixels) != width * height * 4 {
+		return false
+	}
+
+	framebuffer := gl.CreateFramebuffer()
+	gl.BindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+	gl.FramebufferTexture2D(
+		gl.FRAMEBUFFER,
+		gl.COLOR_ATTACHMENT0,
+		gl.TEXTURE_2D,
+		tex.id,
+		i32(mip_level),
+	)
+	ok := gl.CheckFramebufferStatus(gl.FRAMEBUFFER) == gl.FRAMEBUFFER_COMPLETE
+
+	if ok {
+		gl.ReadPixelsSlice(0, 0, i32(width), i32(height), gl.RGBA, gl.FLOAT, pixels)
+	}
+
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.DeleteFramebuffer(framebuffer)
+	return ok
 }
 
 webgl_get_depth_clip_range :: proc() -> (min: f32, max: f32) {
