@@ -35,6 +35,7 @@ Font :: struct {
 	id: u32,
 	premultiply_alpha: bool,
 	ascent: f32,
+	line_height: f32,
 	kerning: map[[2]ot.Glyph_Index]i32,
 	allocator: runtime.Allocator,
 }
@@ -121,6 +122,11 @@ init_font :: proc(
 	font.ot_font = ot_font
 
 	font.ascent = f32(font.ot_font.ascent) * ot.pixel_scale_from_font_size(font.ot_font, 1)
+
+	font.line_height = f32(
+		font.ot_font.ascent - font.ot_font.descent + font.ot_font.line_gap,
+	) * ot.pixel_scale_from_font_size(font.ot_font, 1)
+
 	return .None
 }
 
@@ -427,7 +433,7 @@ place_text_iterate :: proc(
 		case '\n':
 			it.text = it.text[codepoint_width:]
 			it.x = 0
-			it.y += f32(it.size)
+			it.y += get_line_height(font, it.size)
 			it.prev_index = -1
 			continue
 
@@ -481,7 +487,7 @@ measure :: proc(font: ^Font, text: string, size: int) -> [2]f32 {
 
 		case '\n':
 			x = 0
-			y += f32(size)
+			y += get_line_height(font, size)
 			prev_index = -1
 			continue
 
@@ -503,7 +509,11 @@ measure :: proc(font: ^Font, text: string, size: int) -> [2]f32 {
 		prev_index = index
 	}
 
-	return { width, y + f32(size) }
+	return { width, y + get_line_height(font, size) }
+}
+
+get_line_height :: proc(font: ^Font, size: int) -> f32 {
+	return font.line_height * f32(size)
 }
 
 add_rect :: proc(cache: ^Cache, width: int, height: int) -> (x: int, y: int, ok: bool) {

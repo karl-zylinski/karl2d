@@ -513,6 +513,8 @@ draw_texture_fit :: proc(
 // font unless you specify a custom font.
 measure_text :: proc(text: string, font_size: f32, font: Font = FONT_DEFAULT) -> Vec2
 
+font_size_from_line_height :: proc(line_height: f32, font := FONT_DEFAULT) -> f32
+
 // Draw text at a position, with a size and color. The position is the top-left position of the
 // text. If you've set a camera using `set_camera`, then the font size will be internally scaled
 // so that the text appear sharp.

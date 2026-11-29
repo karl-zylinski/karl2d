@@ -84,7 +84,8 @@ step :: proc() -> bool {
 		return false
 	}
 
-	UI_FONT_SIZE :: 30
+	UI_LINE_HEIGHT :: 30
+	ui_font_size := k2.font_size_from_line_height(UI_LINE_HEIGHT)
 	screen_size := k2.get_screen_size()
 	k2.clear(k2.LIGHT_BROWN)
 
@@ -92,7 +93,7 @@ step :: proc() -> bool {
 	{
 		for f, i in fonts {
 			text := fmt.tprintf("%i. %s", i+1, f.name)
-			pos := Vec2 { 40, 30 + f32(i)*UI_FONT_SIZE }
+			pos := Vec2 { 40, 30 + f32(i)*UI_LINE_HEIGHT }
 			i_key_n := k2.Keyboard_Key(i + int(k2.Keyboard_Key.N1))
 			i_key_np := k2.Keyboard_Key(i + int(k2.Keyboard_Key.NP_1))
 
@@ -101,11 +102,11 @@ step :: proc() -> bool {
 			}
 
 			if i == current_font_idx {
-				size := k2.measure_text(text, UI_FONT_SIZE)
+				size := k2.measure_text(text, ui_font_size)
 				k2.draw_rect_vec(pos, size, k2.LIGHT_YELLOW)
 			}
 
-			k2.draw_text(text, pos, UI_FONT_SIZE, k2.BLACK)
+			k2.draw_text(text, pos, ui_font_size, k2.BLACK)
 		}
 	}
 
@@ -121,8 +122,8 @@ step :: proc() -> bool {
 		}
 
 		text := fmt.tprintf("[+/-] Font size: %.1f", current_font_size)
-		pos := Vec2 { 40, 30 + (len(fonts)+1)*UI_FONT_SIZE }
-		k2.draw_text(text, pos, UI_FONT_SIZE, k2.BLACK)
+		pos := Vec2 { 40, 30 + (len(fonts)+1)*UI_LINE_HEIGHT }
+		k2.draw_text(text, pos, ui_font_size, k2.BLACK)
 	}
 
 	// STATIC / DYNAMIC FONT TOGGLE
@@ -137,8 +138,8 @@ step :: proc() -> bool {
 			use_static_font ? "on" : "off",
 		)
 
-		pos := Vec2 { 40, 30 + (len(fonts)+2)*UI_FONT_SIZE }
-		k2.draw_text(text, pos, UI_FONT_SIZE, k2.BLACK)
+		pos := Vec2 { 40, 30 + (len(fonts)+2)*UI_LINE_HEIGHT }
+		k2.draw_text(text, pos, ui_font_size, k2.BLACK)
 	}
 
 	// CURRENT FONT FACE
@@ -150,6 +151,7 @@ step :: proc() -> bool {
 			font = fonts[current_font_idx].static_font
 		}
 
+		line_height := k2.measure_text("", current_font_size, font).y
 		pos := Vec2 { LEFT, TOP }
 		for char in ' '..='~' {
 			text := string([]u8 { u8(char) })
@@ -157,9 +159,9 @@ step :: proc() -> bool {
 			k2.draw_rect_vec(pos, size, k2.LIGHT_RED)
 			k2.draw_text(text, pos, current_font_size, k2.BLACK, font)
 
-			pos.x += current_font_size
-			if pos.x+current_font_size > screen_size.x-40 {
-				pos = { LEFT, pos.y+current_font_size }
+			pos.x += line_height
+			if pos.x+line_height > screen_size.x-40 {
+				pos = { LEFT, pos.y+line_height }
 			}
 		}
 
@@ -171,7 +173,7 @@ step :: proc() -> bool {
 			"   000,3,000   ",
 			"    000,4,000    ",
 		}) {
-			pos1 := Vec2 { LEFT, pos.y + f32(i+2)*current_font_size }
+			pos1 := Vec2 { LEFT, pos.y + f32(i+2)*line_height }
 			size := k2.measure_text(text, current_font_size, font)
 			k2.draw_rect_vec(pos1, size, k2.LIGHT_RED)
 			k2.draw_text(text, pos1, current_font_size, k2.BLACK, font)
@@ -179,7 +181,7 @@ step :: proc() -> bool {
 
 		add_chinese_japanese := current_font_idx == 4
 
-		pos = { LEFT+8*current_font_size, pos.y + 2*current_font_size }
+		pos = { LEFT+8*current_font_size, pos.y + 2*line_height }
 		text := DEFAULT_TEXT
 
 		if add_chinese_japanese {
@@ -198,8 +200,8 @@ step :: proc() -> bool {
 			len(fonts),
 		)
 
-		hits_pos := Vec2 { 40, screen_size.y-30-3*UI_FONT_SIZE }
-		k2.draw_text(hits_text, hits_pos, UI_FONT_SIZE, k2.BLACK)
+		hits_pos := Vec2 { 40, screen_size.y-30-3*UI_LINE_HEIGHT }
+		k2.draw_text(hits_text, hits_pos, ui_font_size, k2.BLACK)
 	}
 
 	k2.present()

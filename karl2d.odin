@@ -1824,6 +1824,31 @@ measure_text :: proc(text: string, font_size: f32, font: Font = FONT_DEFAULT) ->
 
 }
 
+font_size_from_line_height :: proc(line_height: f32, font := FONT_DEFAULT) -> f32 {
+	if font < 0 || int(font) >= len(s.fonts) {
+		return 0
+	}
+
+	font_object := &s.fonts[font]
+
+	switch font_object.type {
+	case .Static:
+		return line_height * font_object.static_font_size / font_object.static_line_spacing
+
+	case .Dynamic:
+		ot_font := font_object.dynamic_font.ot_font
+		font_units_line_height := ot_font.ascent - ot_font.descent + ot_font.line_gap
+
+		if font_units_line_height <= 0 {
+			return 0
+		}
+
+		return line_height * f32(ot_font.units_per_em) / f32(font_units_line_height)
+	}
+
+	return 0
+}
+
 @(deprecated="Use measure_text(text, font_size, font) instead")
 measure_text_ex :: proc(font_handle: Font, text: string, font_size: f32) -> Vec2 {
 	return measure_text(text, font_size, font_handle)
@@ -2016,7 +2041,8 @@ draw_text :: proc(
 
 		// In Y up mode the top of the text block is offset by its total height.
 		if y_up {
-			block_top += f32(count_text_lines(text))*font_size
+			line_height := fc.get_line_height(&font_object.dynamic_font, render_size)
+			block_top += f32(count_text_lines(text))*line_height*inv_render_scale
 		}
 
 		// The font_cache iterator will go through the text and lay the letters out.

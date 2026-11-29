@@ -26,6 +26,8 @@ Font :: struct {
 	// `ascent - descent + line_gap`.
 	line_gap: int,
 
+	units_per_em: int,
+
 	// The table of kerning pairs. This is binary searched to find the kerning info for two
 	// glyphs. Used when `gpos_lookup` contains no info for this pair.
 	kerning_pairs: []u8,
@@ -90,6 +92,17 @@ load_font :: proc(font_data: []u8, font_index: int = 0) -> (Font, Load_Error) {
 	cmap_table := find_table(data, fontstart, "cmap")
 	horizontal_header := find_table(data, fontstart, "hhea")
 	font.horizontal_metrics = find_table(data, fontstart, "hmtx")
+	font_header := find_table(data, fontstart, "head")
+
+	if len(font_header) < 20 {
+		return {}, .Invalid_Font_Data
+	}
+
+	font.units_per_em = read_u16(font_header, 18)
+
+	if font.units_per_em == 0 {
+		return {}, .Invalid_Font_Data
+	}
 
 	if (
 		len(cmap_table) < 4 ||
@@ -182,7 +195,7 @@ load_font :: proc(font_data: []u8, font_index: int = 0) -> (Font, Load_Error) {
 }
 
 pixel_scale_from_font_size :: proc(font: Font, font_size: f32) -> f32 {
-	return font_size / f32(font.ascent - font.descent)
+	return font_size / f32(font.units_per_em)
 }
 
 // For a given rune (unicode codepoint), find the glyph index. The index can later be used with
