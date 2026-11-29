@@ -287,7 +287,11 @@ draw_circle_outline_is_centred_on_its_screen_position :: proc(t: ^testing.T) {
 			k2.draw_circle_outline(screen_pos(200, 150), 30, 4, k2.WHITE, segments = 8)
 		})
 
-		expect_bounds(t, got, 48, 170, 120, 230, 180)
+		if flip_y {
+			expect_bounds(t, got, 48, 170, 119, 231, 180)
+		} else {
+			expect_bounds(t, got, 48, 170, 120, 231, 181)
+		}
 	}
 }
 
@@ -300,7 +304,11 @@ draw_circle_is_centred_on_its_screen_position :: proc(t: ^testing.T) {
 			k2.draw_circle(screen_pos(200, 150), 30, k2.WHITE, 8)
 		})
 
-		expect_bounds(t, got, 24, 170, 120, 230, 180)
+		if flip_y {
+			expect_bounds(t, got, 24, 170, 119, 231, 180)
+		} else {
+			expect_bounds(t, got, 24, 170, 120, 231, 181)
+		}
 	}
 }
 
@@ -313,7 +321,11 @@ draw_line_spans_its_screen_endpoints :: proc(t: ^testing.T) {
 			k2.draw_line(screen_pos(10, 20), screen_pos(120, 90), 3, k2.WHITE)
 		})
 
-		expect_bounds(t, got, 6, 9.20, 18.72, 120.80, 91.26)
+		if flip_y {
+			expect_bounds(t, got, 6, 9.27, 17.97, 121.73, 91.03)
+		} else {
+			expect_bounds(t, got, 6, 9.27, 18.97, 121.73, 92.03)
+		}
 	}
 }
 

@@ -1375,13 +1375,16 @@ draw_rect_outline_vec :: proc(
 draw_circle :: proc(center: Vec2, radius: f32, color: Color, segments := 16) {
 	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 3*segments)
 
-	prev := center + {radius, 0}
+	c := center + {0.5, 0.5}
+	r := radius + 0.5
+
+	prev := c + {r, 0}
 	for s in 1..=segments {
 		sr := (f32(s)/f32(segments)) * 2*math.PI
 		rot := linalg.matrix2_rotate(sr)
-		p := center + rot * Vec2{radius, 0}
+		p := c + rot * Vec2{r, 0}
 
-		positions := [3]Vec2 { prev, p, center }
+		positions := [3]Vec2 { prev, p, c }
 		uvs := [3]Vec2 { {0, 0}, {1, 0}, {1, 1} }
 		batch_vertices(positions[:], uvs[:], color)
 
@@ -1408,27 +1411,29 @@ draw_circle_outline :: proc(
 
 	switch placement {
 	case .Inside:
-		outer_radius = radius
-		inner_radius = radius - thickness
+		outer_radius = radius + 0.5
+		inner_radius = outer_radius - thickness
 	case .Center:
-		outer_radius = radius + thickness/2
-		inner_radius = radius - thickness/2
+		bias: f32 = int(math.round(thickness)) % 2 == 0 ? 0.5 : 0
+		outer_radius = radius + thickness/2 + bias
+		inner_radius = radius - thickness/2 + bias
 	case .Outside:
-		outer_radius = radius + thickness
-		inner_radius = radius
+		inner_radius = radius + 0.5
+		outer_radius = inner_radius + thickness
 	}
 
 	inner_radius = max(inner_radius, 0)
+	c := center + {0.5, 0.5}
 
 	prev_dir := Vec2{1, 0}
 	for s in 1..=segments {
 		sr := (f32(s)/f32(segments)) * 2*math.PI
 		dir := linalg.matrix2_rotate(sr) * Vec2{1, 0}
 
-		prev_outer := center + prev_dir * outer_radius
-		prev_inner := center + prev_dir * inner_radius
-		cur_outer := center + dir * outer_radius
-		cur_inner := center + dir * inner_radius
+		prev_outer := c + prev_dir * outer_radius
+		prev_inner := c + prev_dir * inner_radius
+		cur_outer := c + dir * outer_radius
+		cur_inner := c + dir * inner_radius
 
 		positions := [6]Vec2 { prev_outer, cur_outer, cur_inner, prev_outer, cur_inner, prev_inner }
 		uvs: [6]Vec2
@@ -1440,22 +1445,68 @@ draw_circle_outline :: proc(
 
 // Draws a line from `start` to `end` of a certain thickness.
 draw_line :: proc(start: Vec2, end: Vec2, thickness: f32, color: Color) {
-	p := Vec2{start.x, start.y}
-	s := Vec2{linalg.length(end - start), thickness}
+	d := end - start
+	l := linalg.length(d)
 
-	origin := Vec2 {0, thickness*0.5}
-	r := Rect {p.x, p.y, s.x, s.y}
+	if l == 0 {
+		return
+	}
 
-	rot := math.atan2(end.y - start.y, end.x - start.x)
+	offset := Vec2{0.5, 0.5}
 
-	draw_rect(r, color, origin, rot)
+	if int(math.round(thickness)) % 2 == 0 {
+		if abs(d.x) >= abs(d.y) {
+			offset.y = 0
+		} else {
+			offset.x = 0
+		}
+	}
+
+	dir := d / l
+	n := Vec2{-dir.y, dir.x} * (thickness * 0.5)
+	a := start + offset - dir * 0.5
+	b := end + offset + dir * 0.5
+
+	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 6)
+	positions := [6]Vec2 { a + n, b + n, b - n, a + n, b - n, a - n }
+	uvs := [6]Vec2 { {0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1} }
+	batch_vertices(positions[:], uvs[:], color)
 }
 
 // Draws a triangle using three vertices. The order of the vertices does not matter: Clockwise and
 // counter-clockwise triangles will give the same result.
 draw_triangle :: proc(vertices: [3]Vec2, c: Color) {
+	v := vertices
+
+	for &p in v {
+		p += {0.5, 0.5}
+	}
+
+	e1 := v[1] - v[0]
+	e2 := v[2] - v[0]
+	area := e1.x * e2.y - e1.y * e2.x
+
+	if area == 0 {
+		return
+	}
+
+	sign: f32 = area > 0 ? 1 : -1
+	normals: [3]Vec2
+
+	for i in 0..<3 {
+		d := linalg.normalize(v[(i + 1) % 3] - v[i])
+		normals[i] = Vec2{d.y, -d.x} * sign
+	}
+
+	positions: [3]Vec2
+
+	for i in 0..<3 {
+		n1 := normals[(i + 2) % 3]
+		n2 := normals[i]
+		positions[i] = v[i] + (n1 + n2) * (0.5 / max(1 + linalg.dot(n1, n2), 1))
+	}
+
 	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 3)
-	positions := vertices
 	uvs := [3]Vec2 { {0, 0}, {1, 1}, {0, 1} }
 	batch_vertices(positions[:], uvs[:], c)
 }
