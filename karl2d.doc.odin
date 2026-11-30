@@ -448,6 +448,10 @@ draw_circle_outline :: proc(
 // Draws a line from `start` to `end` of a certain thickness.
 draw_line :: proc(start: Vec2, end: Vec2, thickness: f32, color: Color)
 
+// Draws a series of lines that connects the supplied points. Pass `closed = true` in order to
+// make the last point return to the first one.
+draw_line_strip :: proc(points: []Vec2, thickness: f32, color: Color, closed := false)
+
 // Draws a triangle using three vertices. The order of the vertices does not matter: Clockwise and
 // counter-clockwise triangles will give the same result.
 draw_triangle :: proc(vertices: [3]Vec2, c: Color)

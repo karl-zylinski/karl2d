@@ -1451,20 +1451,184 @@ draw_circle_outline :: proc(
 // Draws a line from `start` to `end` of a certain thickness.
 draw_line :: proc(start: Vec2, end: Vec2, thickness: f32, color: Color) {
 	d := end - start
-	l := linalg.length(d)
+	major := max(abs(d.x), abs(d.y))
+	n := Vec2{0, thickness * 0.5}
+	cap := Vec2{0.5, 0}
 
-	if l == 0 {
-		return
+	if major > 0 {
+		n = Vec2{-d.y, d.x} * (thickness * 0.5 / linalg.length(d))
+		cap = d * (0.5 / major)
 	}
 
-	n := Vec2{-d.y, d.x} * (thickness * 0.5 / l)
-	a := start + s.raster_nudge
-	b := end + s.raster_nudge
+	a := start + 0.5 - cap + s.raster_nudge
+	b := end + 0.5 + cap + s.raster_nudge
 
 	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 6)
 	positions := [6]Vec2 { a + n, b + n, b - n, a + n, b - n, a - n }
 	uvs := [6]Vec2 { {0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1} }
 	batch_vertices(positions[:], uvs[:], color)
+}
+
+// Draws a series of lines that connects the supplied points. Pass `closed = true` in order to
+// make the last point return to the first one.
+draw_line_strip :: proc(points: []Vec2, thickness: f32, color: Color, closed := false) {
+	count := len(points)
+
+	if count == 0 {
+		return
+	}
+
+	if count == 1 {
+		draw_line(points[0], points[0], thickness, color)
+		return
+	}
+
+	Joint :: struct {
+		in_left, in_right: Vec2,
+		out_left, out_right: Vec2,
+		bevel: bool,
+		bevel_tri: [3]Vec2,
+		bevel_uvs: [3]Vec2,
+	}
+
+	half := thickness * 0.5
+	segment_count := closed ? count : count - 1
+
+	joint :: proc(points: []Vec2, i: int, half: f32, closed: bool) -> Joint {
+		count := len(points)
+		cur := points[i] + 0.5 + s.raster_nudge
+		has_prev := closed || i > 0
+		has_next := closed || i < count - 1
+		d_in: Vec2
+		d_out: Vec2
+
+		if has_prev {
+			prev := i == 0 ? count - 1 : i - 1
+			d_in = points[i] - points[prev]
+		}
+
+		if has_next {
+			next := i == count - 1 ? 0 : i + 1
+			d_out = points[next] - points[i]
+		}
+
+		len_in := linalg.length(d_in)
+		len_out := linalg.length(d_out)
+
+		if len_in == 0 && len_out == 0 {
+			d_out = {1, 0}
+			len_out = 1
+		}
+
+		if len_in == 0 {
+			d_in = d_out
+			len_in = len_out
+			has_prev = false
+		}
+
+		if len_out == 0 {
+			d_out = d_in
+			len_out = len_in
+			has_next = false
+		}
+
+		dir_in := d_in * (1 / len_in)
+		dir_out := d_out * (1 / len_out)
+		n_in := Vec2{-dir_in.y, dir_in.x}
+		n_out := Vec2{-dir_out.y, dir_out.x}
+		res: Joint
+
+		if !has_prev {
+			cap := d_out * (0.5 / max(abs(d_out.x), abs(d_out.y)))
+			res.out_left = cur - cap + n_out * half
+			res.out_right = cur - cap - n_out * half
+			res.in_left = res.out_left
+			res.in_right = res.out_right
+			return res
+		}
+
+		if !has_next {
+			cap := d_in * (0.5 / max(abs(d_in.x), abs(d_in.y)))
+			res.in_left = cur + cap + n_in * half
+			res.in_right = cur + cap - n_in * half
+			res.out_left = res.in_left
+			res.out_right = res.in_right
+			return res
+		}
+
+		m := n_in + n_out
+		m_len := linalg.length(m)
+		cos_half := m_len * 0.5
+
+		if cos_half >= 0.25 {
+			miter := m * (half / (m_len * cos_half))
+			res.in_left = cur + miter
+			res.in_right = cur - miter
+			res.out_left = res.in_left
+			res.out_right = res.in_right
+			return res
+		}
+
+		inner_side: f32 = dir_in.x * dir_out.y - dir_in.y * dir_out.x > 0 ? 1 : -1
+		outer_in := cur - n_in * (half * inner_side)
+		outer_out := cur - n_out * (half * inner_side)
+		inner_in := cur + n_in * (half * inner_side)
+		inner_out := cur + n_out * (half * inner_side)
+		pivot := cur
+
+		if cos_half > 0 && half / cos_half <= min(len_in, len_out) {
+			inner_in = cur + m * (half * inner_side / (m_len * cos_half))
+			inner_out = inner_in
+			pivot = inner_in
+		}
+
+		if inner_side > 0 {
+			res.in_left = inner_in
+			res.out_left = inner_out
+			res.in_right = outer_in
+			res.out_right = outer_out
+		} else {
+			res.in_right = inner_in
+			res.out_right = inner_out
+			res.in_left = outer_in
+			res.out_left = outer_out
+		}
+
+		outer_v: f32 = inner_side > 0 ? 1 : 0
+		res.bevel = true
+		res.bevel_tri = { pivot, outer_in, outer_out }
+		res.bevel_uvs = { {1, 1 - outer_v}, {1, outer_v}, {1, outer_v} }
+		return res
+	}
+
+	tex := hm.get(&s.textures, s.shape_drawing_texture)
+	uvs := [6]Vec2 { {0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1} }
+
+	start := joint(points, 0, half, closed)
+
+	for seg in 0..<segment_count {
+		i0 := seg
+		i1 := seg == count - 1 ? 0 : seg + 1
+		end := joint(points, i1, half, closed)
+
+		if points[i0] == points[i1] {
+			start = end
+			continue
+		}
+
+		_begin_textured_draw(tex, end.bevel ? 9 : 6)
+		positions := [6]Vec2 {
+			start.out_left, end.in_left, end.in_right,
+			start.out_left, end.in_right, start.out_right,
+		}
+		batch_vertices(positions[:], uvs[:], color)
+
+		if end.bevel {
+			batch_vertices(end.bevel_tri[:], end.bevel_uvs[:], color)
+		}
+
+		start = end
+	}
 }
 
 // Draws a triangle using three vertices. The order of the vertices does not matter: Clockwise and

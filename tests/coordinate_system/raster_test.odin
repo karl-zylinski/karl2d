@@ -14,6 +14,7 @@ Coverage :: struct {
 	w, h: int,
 	covered: []bool,
 	ties: int,
+	overlaps: int,
 }
 
 raster_variant: int
@@ -76,6 +77,8 @@ rasterize :: proc(tris: []Snapped_Tri) -> Coverage {
 	cov.w = int(max_x / SUBPIXELS) - cov.x0 + 2
 	cov.h = int(max_y / SUBPIXELS) - cov.y0 + 2
 	cov.covered = make([]bool, cov.w * cov.h, context.temp_allocator)
+	hits := make([]int, cov.w * cov.h, context.temp_allocator)
+	on_shared_edge := make([]bool, cov.w * cov.h, context.temp_allocator)
 
 	for tri, tri_index in tris {
 		area := edge_value(tri[0], tri[1], tri[2])
@@ -138,11 +141,20 @@ rasterize :: proc(tris: []Snapped_Tri) -> Coverage {
 				}
 
 				if e0 == 0 || e1 == 0 || e2 == 0 {
+					on_shared_edge[py * cov.w + px] = true
 					continue
 				}
 
-				cov.covered[py * cov.w + px] = true
+				hits[py * cov.w + px] += 1
 			}
+		}
+	}
+
+	for i in 0..<len(cov.covered) {
+		cov.covered[i] = hits[i] > 0 || on_shared_edge[i]
+
+		if hits[i] > 1 || (hits[i] > 0 && on_shared_edge[i]) {
+			cov.overlaps += 1
 		}
 	}
 
@@ -192,10 +204,16 @@ draw_raster_variant :: proc() {
 		k2.draw_circle_outline(p, 10, 1, k2.WHITE, .Center)
 	case 13:
 		k2.draw_texture(the_texture, p)
+	case 14:
+		k2.draw_line_strip({p, p + {12, 0}, p + {12, 9}, p + {0, 9}}, 1, k2.WHITE, true)
+	case 15:
+		k2.draw_line_strip({p, p + {12, 0}, p + {3, 9}, p + {14, 14}}, 3, k2.WHITE)
+	case 16:
+		k2.draw_line_strip({p, p + {18, 1}, p + {0, 4}, p + {1, 18}}, 2, k2.WHITE)
 	}
 }
 
-RASTER_VARIANT_COUNT :: 14
+RASTER_VARIANT_COUNT :: 17
 
 @(test)
 no_pixel_center_lies_on_an_edge :: proc(t: ^testing.T) {
@@ -224,6 +242,11 @@ no_pixel_center_lies_on_an_edge :: proc(t: ^testing.T) {
 						flip, cam.zoom, cam.target, variant, pos, cov.ties,
 					)
 
+					testing.expectf(t, cov.overlaps == 0,
+						"flip_y=%v zoom=%v target=%v variant %v at %v: %v pixels drawn twice",
+						flip, cam.zoom, cam.target, variant, pos, cov.overlaps,
+					)
+
 					free_all(context.temp_allocator)
 				}
 			}
@@ -234,8 +257,22 @@ no_pixel_center_lies_on_an_edge :: proc(t: ^testing.T) {
 line_start: k2.Vec2
 line_end: k2.Vec2
 
+line_thickness: f32 = 1
+
 draw_one_pixel_line :: proc() {
-	k2.draw_line(line_start, line_end, 1, k2.WHITE)
+	k2.draw_line(line_start, line_end, line_thickness, k2.WHITE)
+}
+
+count_covered :: proc(cov: Coverage) -> int {
+	n := 0
+
+	for c in cov.covered {
+		if c {
+			n += 1
+		}
+	}
+
+	return n
 }
 
 @(test)
@@ -244,19 +281,29 @@ one_pixel_lines_cover_their_pixel_row_and_column :: proc(t: ^testing.T) {
 		flip_y = flip
 		cam := k2.Camera { zoom = 1, flip_y = flip }
 
-		line_start = screen_pos(2, 2)
-		line_end = screen_pos(2, 20)
+		line_start = screen_box_pos(2, 2, 1)
+		line_end = screen_box_pos(2, 20, 1)
 		vertical := rasterize(capture_screen_triangles(cam, draw_one_pixel_line)[:])
 
-		line_start = screen_pos(2, 2)
-		line_end = screen_pos(20, 2)
+		line_start = screen_box_pos(2, 2, 1)
+		line_end = screen_box_pos(20, 2, 1)
 		horizontal := rasterize(capture_screen_triangles(cam, draw_one_pixel_line)[:])
 
-		line_start = screen_pos(0, 0)
-		line_end = screen_pos(0, 18)
+		line_start = screen_box_pos(0, 0, 1)
+		line_end = screen_box_pos(0, 18, 1)
 		at_origin := rasterize(capture_screen_triangles(cam, draw_one_pixel_line)[:])
 
-		for i in 0..<18 {
+		line_start = screen_box_pos(5, 5, 1)
+		line_end = screen_box_pos(5, 5, 1)
+		point := rasterize(capture_screen_triangles(cam, draw_one_pixel_line)[:])
+
+		line_thickness = 3
+		line_start = screen_box_pos(2, 2, 1)
+		line_end = screen_box_pos(2, 20, 1)
+		thick := rasterize(capture_screen_triangles(cam, draw_one_pixel_line)[:])
+		line_thickness = 1
+
+		for i in 0..=18 {
 			vertical_ok := is_covered(vertical, 2, 2 + i) && !is_covered(vertical, 1, 2 + i)
 			horizontal_ok := is_covered(horizontal, 2 + i, 2) && !is_covered(horizontal, 2 + i, 1)
 
@@ -272,6 +319,29 @@ one_pixel_lines_cover_their_pixel_row_and_column :: proc(t: ^testing.T) {
 				"flip_y=%v: line at x=0 should cover column 0 at row %v", flip, i,
 			)
 		}
+
+		ends_ok :=
+			!is_covered(vertical, 2, 1) &&
+			!is_covered(vertical, 2, 21) &&
+			!is_covered(horizontal, 1, 2) &&
+			!is_covered(horizontal, 21, 2)
+
+		testing.expectf(t, ends_ok, "flip_y=%v: lines should stop at their end pixels", flip)
+
+		testing.expectf(t, count_covered(point) == 1 && is_covered(point, 5, 5),
+			"flip_y=%v: a line from a point to itself should cover that one pixel", flip,
+		)
+
+		thick_ok :=
+			is_covered(thick, 2, 2) &&
+			is_covered(thick, 2, 20) &&
+			!is_covered(thick, 2, 1) &&
+			!is_covered(thick, 2, 21) &&
+			count_covered(thick) == 3 * 19
+
+		testing.expectf(t, thick_ok,
+			"flip_y=%v: a thick line should not grow past its end pixels", flip,
+		)
 
 		free_all(context.temp_allocator)
 	}
@@ -359,4 +429,141 @@ inside_outline_hole :: proc(outline: Coverage, x, y: int) -> bool {
 	}
 
 	return left && right && up && down
+}
+
+line_rect: k2.Rect
+
+draw_line_rect :: proc() {
+	k2.draw_rect(line_rect, k2.WHITE)
+}
+
+@(test)
+line_covers_same_pixels_as_matching_rect :: proc(t: ^testing.T) {
+	zooms := [?]f32 { 1, 1.5, 2, 5 }
+
+	for flip in FLIPS {
+		flip_y = flip
+
+		for zoom in zooms {
+			cam := k2.Camera { zoom = zoom, flip_y = flip, target = { 0.25, 0.125 } }
+
+			line_start = { 3, 4 }
+			line_end = { 13, 4 }
+			line_rect = { 3, 4, 11, 1 }
+			horizontal := rasterize(capture_screen_triangles(cam, draw_one_pixel_line)[:])
+			horizontal_rect := rasterize(capture_screen_triangles(cam, draw_line_rect)[:])
+
+			line_start = { 3, 4 }
+			line_end = { 3, 14 }
+			line_rect = { 3, 4, 1, 11 }
+			vertical := rasterize(capture_screen_triangles(cam, draw_one_pixel_line)[:])
+			vertical_rect := rasterize(capture_screen_triangles(cam, draw_line_rect)[:])
+
+			testing.expectf(t, same_coverage(horizontal, horizontal_rect),
+				"flip_y=%v zoom=%v: horizontal line and rect differ", flip, zoom,
+			)
+
+			testing.expectf(t, same_coverage(vertical, vertical_rect),
+				"flip_y=%v zoom=%v: vertical line and rect differ", flip, zoom,
+			)
+
+			free_all(context.temp_allocator)
+		}
+	}
+}
+
+same_coverage :: proc(a, b: Coverage) -> bool {
+	if count_covered(a) != count_covered(b) {
+		return false
+	}
+
+	for py in 0..<a.h {
+		for px in 0..<a.w {
+			x := a.x0 + px
+			y := a.y0 + py
+
+			if is_covered(a, x, y) != is_covered(b, x, y) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+strip_points: []k2.Vec2
+strip_thickness: f32
+strip_closed: bool
+
+draw_strip :: proc() {
+	k2.draw_line_strip(strip_points, strip_thickness, k2.WHITE, strip_closed)
+}
+
+draw_rect_outline_for_line_strip :: proc() {
+	k2.draw_rect_outline(line_rect, 1, k2.WHITE)
+}
+
+@(test)
+closed_line_strip_square_matches_rect_outline :: proc(t: ^testing.T) {
+	zooms := [?]f32 { 1, 2, 5 }
+
+	for flip in FLIPS {
+		flip_y = flip
+
+		for zoom in zooms {
+			cam := k2.Camera { zoom = zoom, flip_y = flip, target = { 0.25, 0.125 } }
+			square := [?]k2.Vec2 { { 3, 4 }, { 13, 4 }, { 13, 14 }, { 3, 14 } }
+			strip_points = square[:]
+			strip_thickness = 1
+			strip_closed = true
+			line_rect = { 3, 4, 11, 11 }
+			lines := rasterize(capture_screen_triangles(cam, draw_strip)[:])
+			outline := rasterize(capture_screen_triangles(cam, draw_rect_outline_for_line_strip)[:])
+
+			testing.expectf(t, same_coverage(lines, outline) && lines.overlaps == 0,
+				"flip_y=%v zoom=%v: closed square should match rect outline (%v overlaps)",
+				flip, zoom, lines.overlaps,
+			)
+
+			free_all(context.temp_allocator)
+		}
+	}
+}
+
+@(test)
+line_strip_joins_never_overlap_at_any_angle :: proc(t: ^testing.T) {
+	for flip in FLIPS {
+		flip_y = flip
+		cam := k2.Camera { zoom = 1, flip_y = flip }
+
+		for thickness in ([3]f32 { 1, 2, 5 }) {
+			for step in 0..<72 {
+				angle := f32(step) * math.TAU / 72
+				half_turn := abs(math.cos(angle * 0.5))
+
+				if thickness * 0.5 > 40 * half_turn {
+					continue
+				}
+
+				corner := k2.Vec2 { 100, 100 }
+				points := [?]k2.Vec2 {
+					corner - { 40, 0 },
+					corner,
+					corner + { math.cos(angle), math.sin(angle) } * 40,
+				}
+
+				strip_points = points[:]
+				strip_thickness = thickness
+				strip_closed = false
+				cov := rasterize(capture_screen_triangles(cam, draw_strip)[:])
+
+				testing.expectf(t, cov.overlaps == 0 && cov.ties == 0,
+					"flip_y=%v thickness=%v angle step %v: %v overlaps, %v ties",
+					flip, thickness, step, cov.overlaps, cov.ties,
+				)
+
+				free_all(context.temp_allocator)
+			}
+		}
+	}
 }
