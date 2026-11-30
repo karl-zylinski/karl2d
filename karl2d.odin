@@ -146,7 +146,7 @@ init :: proc(
 	}
 
 	s.view_matrix = 1
-	s.raster_nudge = _RASTER_NUDGE
+	s.line_nudge = _LINE_NUDGE
 	_update_projection_matrix()
 	hm.dynamic_init(&s.textures, s.allocator)
 
@@ -1248,11 +1248,6 @@ draw_rect :: proc(rect: Rect, color: Color, origin: Vec2 = {}, rotation: f32 = 0
 		}
 	}
 
-	tl += s.raster_nudge
-	tr += s.raster_nudge
-	bl += s.raster_nudge
-	br += s.raster_nudge
-
 	positions := [6]Vec2 { tl, tr, br, tl, br, bl }
 	uvs := [6]Vec2 { {0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1} }
 	batch_vertices(positions[:], uvs[:], color)
@@ -1325,7 +1320,7 @@ draw_rect_outline :: proc(
 
 	if rotation == 0 {
 		for &p in points {
-			p = {rect.x, rect.y} + p - origin + s.raster_nudge
+			p = {rect.x, rect.y} + p - origin
 		}
 	} else {
 		sin_rot := math.sin(rotation)
@@ -1337,7 +1332,6 @@ draw_rect_outline :: proc(
 				rect.x + d.x * cos_rot - d.y * sin_rot,
 				rect.y + d.x * sin_rot + d.y * cos_rot,
 			}
-			p += s.raster_nudge
 		}
 	}
 
@@ -1382,15 +1376,13 @@ draw_rect_outline_vec :: proc(
 draw_circle :: proc(center: Vec2, radius: f32, color: Color, segments := 16) {
 	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 3*segments)
 
-	c := center + s.raster_nudge
-
-	prev := c + {radius, 0}
+	prev := center + {radius, 0}
 	for s in 1..=segments {
 		sr := (f32(s)/f32(segments)) * 2*math.PI
 		rot := linalg.matrix2_rotate(sr)
-		p := c + rot * Vec2{radius, 0}
+		p := center + rot * Vec2{radius, 0}
 
-		positions := [3]Vec2 { prev, p, c }
+		positions := [3]Vec2 { prev, p, center }
 		uvs := [3]Vec2 { {0, 0}, {1, 0}, {1, 1} }
 		batch_vertices(positions[:], uvs[:], color)
 
@@ -1428,17 +1420,16 @@ draw_circle_outline :: proc(
 	}
 
 	inner_radius = max(inner_radius, 0)
-	c := center + s.raster_nudge
 
 	prev_dir := Vec2{1, 0}
 	for s in 1..=segments {
 		sr := (f32(s)/f32(segments)) * 2*math.PI
 		dir := linalg.matrix2_rotate(sr) * Vec2{1, 0}
 
-		prev_outer := c + prev_dir * outer_radius
-		prev_inner := c + prev_dir * inner_radius
-		cur_outer := c + dir * outer_radius
-		cur_inner := c + dir * inner_radius
+		prev_outer := center + prev_dir * outer_radius
+		prev_inner := center + prev_dir * inner_radius
+		cur_outer := center + dir * outer_radius
+		cur_inner := center + dir * inner_radius
 
 		positions := [6]Vec2 { prev_outer, cur_outer, cur_inner, prev_outer, cur_inner, prev_inner }
 		uvs: [6]Vec2
@@ -1460,8 +1451,8 @@ draw_line :: proc(start: Vec2, end: Vec2, thickness: f32, color: Color) {
 		cap = d * (0.5 / major)
 	}
 
-	a := start + 0.5 - cap + s.raster_nudge
-	b := end + 0.5 + cap + s.raster_nudge
+	a := start + 0.5 - cap + s.line_nudge
+	b := end + 0.5 + cap + s.line_nudge
 
 	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 6)
 	positions := [6]Vec2 { a + n, b + n, b - n, a + n, b - n, a - n }
@@ -1496,7 +1487,7 @@ draw_line_strip :: proc(points: []Vec2, thickness: f32, color: Color, closed := 
 
 	joint :: proc(points: []Vec2, i: int, half: f32, closed: bool) -> Joint {
 		count := len(points)
-		cur := points[i] + 0.5 + s.raster_nudge
+		cur := points[i] + 0.5 + s.line_nudge
 		has_prev := closed || i > 0
 		has_next := closed || i < count - 1
 		d_in: Vec2
@@ -1635,11 +1626,7 @@ draw_line_strip :: proc(points: []Vec2, thickness: f32, color: Color, closed := 
 // counter-clockwise triangles will give the same result.
 draw_triangle :: proc(vertices: [3]Vec2, c: Color) {
 	_begin_textured_draw(hm.get(&s.textures, s.shape_drawing_texture), 3)
-	positions := [3]Vec2 {
-		vertices[0] + s.raster_nudge,
-		vertices[1] + s.raster_nudge,
-		vertices[2] + s.raster_nudge,
-	}
+	positions := vertices
 	uvs := [3]Vec2 { {0, 0}, {1, 1}, {0, 1} }
 	batch_vertices(positions[:], uvs[:], c)
 }
@@ -1884,11 +1871,6 @@ _draw_texture_fit :: proc(
 		uv4.y -= us.y
 		uv5.y -= us.y		
 	}
-
-	tl += s.raster_nudge
-	tr += s.raster_nudge
-	bl += s.raster_nudge
-	br += s.raster_nudge
 
 	positions := [6]Vec2 { tl, tr, br, tl, br, bl }
 	uvs := [6]Vec2 { uv0, uv1, uv2, uv3, uv4, uv5 }
@@ -7406,17 +7388,17 @@ set_camera :: proc(camera: Maybe(Camera)) {
 
 	if c, c_ok := camera.?; c_ok {
 		s.view_matrix = camera_view_matrix(c)
-		nudge := _RASTER_NUDGE
+		nudge := _LINE_NUDGE
 
 		if c.flip_y {
 			nudge.y = -nudge.y
 		}
 
 		world_nudge := camera_inverse_view_matrix(c) * Vec4{nudge.x, nudge.y, 0, 0}
-		s.raster_nudge = world_nudge.xy
+		s.line_nudge = world_nudge.xy
 	} else {
 		s.view_matrix = 1
-		s.raster_nudge = _RASTER_NUDGE
+		s.line_nudge = _LINE_NUDGE
 	}
 
 	_update_projection_matrix()
@@ -8092,7 +8074,7 @@ Init_Options :: struct {
 DEPTH_RANGE_DEFAULT_MIN :: -1
 DEPTH_RANGE_DEFAULT_MAX :: 1
 
-_RASTER_NUDGE :: Vec2 { 1.0/256, 2.0/256 }
+_LINE_NUDGE :: Vec2 { -1.0/256, -2.0/256 }
 
 Shader_Handle :: distinct Handle
 
@@ -8606,14 +8588,11 @@ State :: struct {
 	font_atlas_texture: Texture,
 	shape_drawing_texture: Texture,
 
-	// Calculated when `set_camera` runs, from the _RASTER_NUDGE constant. This is a tiny offset
-	// added when things are drawn. It makes lines end up at the intended position in a pixel
+	// Calculated when `set_camera` runs, from the _LINE_NUDGE constant. This is a tiny offset
+	// added when lines are drawn. It makes lines end up at the intended position in a pixel
 	// perfect game. Otherwise lines may be one pixel off. This is because lines are centered around
 	// the mid-point of pixels and it may not be clear which pixel that should actually cover.
-	//
-	// This is also applied to rects and textures etc. Since it's such a tiny value it will not
-	// cause point samples textures to become blurry.
-	raster_nudge: Vec2,
+	line_nudge: Vec2,
 
 	// These `current_` are set when procs like `set_shader` etc run. When you draw more stuff, then
 	// they are compared against what `current_draw_call` says. If there is a difference, then a new

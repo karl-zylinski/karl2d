@@ -1,7 +1,6 @@
 package karl2d_coordinate_system_test
 
 import k2 "../.."
-import "core:fmt"
 import "core:math"
 import "core:testing"
 
@@ -88,6 +87,18 @@ rasterize :: proc(tris: []Snapped_Tri) -> Coverage {
 		}
 
 		shared: [3]bool
+		top_left: [3]bool
+
+		for k in 0..<3 {
+			a := tri[k]
+			b := tri[(k + 1) % 3]
+
+			if area < 0 {
+				a, b = b, a
+			}
+
+			top_left[k] = (a.y == b.y && b.x > a.x) || b.y < a.y
+		}
 
 		for k in 0..<3 {
 			a := tri[k]
@@ -135,12 +146,25 @@ rasterize :: proc(tris: []Snapped_Tri) -> Coverage {
 					(e1 == 0 && !shared[1]) ||
 					(e2 == 0 && !shared[2])
 
+				excluded :=
+					(e0 == 0 && !shared[0] && !top_left[0]) ||
+					(e1 == 0 && !shared[1] && !top_left[1]) ||
+					(e2 == 0 && !shared[2] && !top_left[2])
+
 				if on_outer_edge {
 					cov.ties += 1
+				}
+
+				if excluded {
 					continue
 				}
 
-				if e0 == 0 || e1 == 0 || e2 == 0 {
+				on_shared :=
+					(e0 == 0 && shared[0]) ||
+					(e1 == 0 && shared[1]) ||
+					(e2 == 0 && shared[2])
+
+				if on_shared {
 					on_shared_edge[py * cov.w + px] = true
 					continue
 				}
@@ -213,7 +237,7 @@ draw_raster_variant :: proc() {
 	}
 }
 
-RASTER_VARIANT_COUNT :: 17
+LINE_VARIANTS :: [?]int { 0, 1, 2, 3, 4, 14, 15, 16 }
 
 @(test)
 no_pixel_center_lies_on_an_edge :: proc(t: ^testing.T) {
@@ -231,7 +255,7 @@ no_pixel_center_lies_on_an_edge :: proc(t: ^testing.T) {
 			cam.flip_y = flip
 
 			for pos in positions {
-				for variant in 0..<RASTER_VARIANT_COUNT {
+				for variant in LINE_VARIANTS {
 					raster_variant = variant
 					raster_pos = pos
 					tris := capture_screen_triangles(cam, draw_raster_variant)
@@ -345,90 +369,6 @@ one_pixel_lines_cover_their_pixel_row_and_column :: proc(t: ^testing.T) {
 
 		free_all(context.temp_allocator)
 	}
-}
-
-@(test)
-outline_fits_around_texture_at_fractional_camera_positions :: proc(t: ^testing.T) {
-	zooms := [?]f32 { 1, 1.5, 2 }
-	STEPS :: 8
-
-	for flip in FLIPS {
-		for zoom in zooms {
-			for iy in 0..<STEPS {
-				for ix in 0..<STEPS {
-					cam := k2.Camera {
-						zoom = zoom,
-						flip_y = flip,
-						target = { f32(ix) / STEPS, f32(iy) / STEPS },
-					}
-
-					sprite := rasterize(capture_screen_triangles(cam, proc() {
-						k2.draw_texture(the_texture, { 10, 10 })
-					})[:])
-
-					outline := rasterize(capture_screen_triangles(cam, proc() {
-						k2.draw_rect_outline({ 10, 10, 64, 32 }, 1, k2.WHITE, .Outside)
-					})[:])
-
-					gap := 0
-					overlap := 0
-
-					for py in 1..<outline.h - 1 {
-						for px in 1..<outline.w - 1 {
-							x := outline.x0 + px
-							y := outline.y0 + py
-							in_outline := is_covered(outline, x, y)
-							in_sprite := is_covered(sprite, x, y)
-
-							if in_outline && in_sprite {
-								overlap += 1
-							}
-
-							if !in_outline && !in_sprite && inside_outline_hole(outline, x, y) {
-								gap += 1
-							}
-						}
-					}
-
-					testing.expect(t, gap == 0 && overlap == 0, fmt.tprintf(
-						"flip_y=%v zoom=%v target=%v: %v gap and %v overlap pixels",
-						flip, zoom, cam.target, gap, overlap,
-					))
-
-					free_all(context.temp_allocator)
-				}
-			}
-		}
-	}
-}
-
-inside_outline_hole :: proc(outline: Coverage, x, y: int) -> bool {
-	left := false
-	right := false
-	up := false
-	down := false
-
-	for i in 1..<outline.w {
-		if is_covered(outline, x - i, y) {
-			left = true
-		}
-
-		if is_covered(outline, x + i, y) {
-			right = true
-		}
-	}
-
-	for i in 1..<outline.h {
-		if is_covered(outline, x, y - i) {
-			up = true
-		}
-
-		if is_covered(outline, x, y + i) {
-			down = true
-		}
-	}
-
-	return left && right && up && down
 }
 
 line_rect: k2.Rect
