@@ -9,15 +9,20 @@ DX_ADD :: 0
 DX_AND :: 1
 DX_BREAK :: 2
 DX_BREAKC :: 3
+DX_CASE :: 6
 DX_CONTINUE :: 7
+DX_DEFAULT :: 10
 DX_DERIV_RTX :: 11
 DX_DERIV_RTY :: 12
 DX_DISCARD :: 13
 DX_DIV :: 14
 DX_DP2 :: 15
+DX_DP3 :: 16
+DX_DP4 :: 17
 DX_ELSE :: 18
 DX_ENDIF :: 21
 DX_ENDLOOP :: 22
+DX_ENDSWITCH :: 23
 DX_EQ :: 24
 DX_EXP :: 25
 DX_FRC :: 26
@@ -59,8 +64,10 @@ DX_ROUND_Z :: 67
 DX_RSQ :: 68
 DX_SAMPLE :: 69
 DX_SAMPLE_L :: 72
+DX_SAMPLE_D :: 73
 DX_SAMPLE_B :: 74
 DX_SQRT :: 75
+DX_SWITCH :: 76
 DX_SINCOS :: 77
 DX_UDIV :: 78
 DX_ULT :: 79
@@ -1359,6 +1366,10 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		return nil
 	}
 
+	if !c.options.debug_info && !c.options.no_optimization {
+		dx_optimize(g)
+	}
+
 	shader := make([dynamic]u32, 0, len(g.code) + 128, c.allocator)
 	append(&shader, stage == .Vertex ? 0x00010040 : 0x00000040, 0)
 
@@ -1567,6 +1578,10 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		{ "OSGN", dx_signature(outputs[:], c.allocator) },
 		{ "SHDR", slice.to_bytes(shader[:]) },
 		{},
+	}
+
+	if !c.options.debug_info {
+		return dxbc_build_container(chunks[:4], c.allocator)
 	}
 
 	lines := make([dynamic]Spdb_Line, 0, len(g.code) / 4, c.allocator)

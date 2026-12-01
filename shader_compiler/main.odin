@@ -58,6 +58,7 @@ main :: proc() {
 	dump_dir: string
 	targets: bit_set[Target]
 	no_optimization := false
+	debug_info := false
 
 	for arg in os.args[1:] {
 		if strings.has_prefix(arg, "-out:") {
@@ -74,6 +75,8 @@ main :: proc() {
 			targets += { .DXBC }
 		} else if arg == "-no-opt" {
 			no_optimization = true
+		} else if arg == "-debug" {
+			debug_info = true
 		} else if strings.has_prefix(arg, "-") {
 			fmt.eprintfln("Unknown option %s", arg)
 			os.exit(1)
@@ -100,7 +103,7 @@ main :: proc() {
 	if show_usage {
 		fmt.eprintln(
 			"Usage: shader_compiler vertex.glsl fragment.glsl -out:shader.k2shader [-glsl] " +
-			"[-glsl-es] [-dxbc] [-no-opt] [-dump:folder]\n",
+			"[-glsl-es] [-dxbc] [-no-opt] [-debug] [-dump:folder]\n",
 		)
 		fmt.eprintln(
 			"Input shaders should be roughly GLSL version 330, minus the features that Karl2D " +
@@ -113,6 +116,7 @@ main :: proc() {
 	options := Compile_Options {
 		targets = targets,
 		no_optimization = no_optimization,
+		debug_info = debug_info,
 	}
 
 	compiled, error, ok := compile_from_files(

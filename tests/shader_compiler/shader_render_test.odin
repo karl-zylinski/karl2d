@@ -155,7 +155,7 @@ run_on_device :: proc() {
 			f.data,
 			fragment_source,
 			context.temp_allocator,
-			load_include,
+			load_include = load_include,
 		)
 		shd, shd_ok := k2.load_shader(compiled)
 
