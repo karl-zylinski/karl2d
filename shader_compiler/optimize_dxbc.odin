@@ -14,7 +14,7 @@ DXO_IMM :: 4
 DXO_CONSTANTS :: 8
 DXO_NULL :: 13
 
-Dxo_Operand :: struct {
+DXO_Operand :: struct {
 	type: u32,
 	comps: u32,
 	mode: u32,
@@ -27,16 +27,16 @@ Dxo_Operand :: struct {
 	imm: [4]u32,
 }
 
-Dxo_Ins :: struct {
+DXO_Ins :: struct {
 	opcode: u32,
-	class: Dxo_Class,
+	class: DXO_Class,
 	dst_count: int,
 	first: int,
 	count: int,
 	removed: bool,
 }
 
-Dxo_Copy :: struct {
+DXO_Copy :: struct {
 	valid: bool,
 	slot: u32,
 	type: u32,
@@ -47,7 +47,7 @@ Dxo_Copy :: struct {
 	value: u32,
 }
 
-Dxo_Avail :: struct {
+DXO_Avail :: struct {
 	opcode: u32,
 	ins: int,
 	dst: u32,
@@ -56,18 +56,18 @@ Dxo_Avail :: struct {
 	count: int,
 }
 
-Dxo_Class :: enum u8 {
+DXO_Class :: enum u8 {
 	Unknown,
 	Flow,
 	Componentwise,
 	Whole,
 }
 
-Dxo :: struct {
+DXO :: struct {
 	allocator: runtime.Allocator,
-	ins: [dynamic]Dxo_Ins,
+	ins: [dynamic]DXO_Ins,
 	args: [dynamic]int,
-	ops: [dynamic]Dxo_Operand,
+	ops: [dynamic]DXO_Operand,
 	temps: int,
 	words: int,
 	end_at: []int,
@@ -82,7 +82,7 @@ Dxo :: struct {
 	succ: [dynamic]int,
 }
 
-dxo_class :: proc(opcode: u32) -> Dxo_Class {
+dxo_class :: proc(opcode: u32) -> DXO_Class {
 	switch opcode & 0x7ff {
 	case DX_IF, DX_BREAKC, DX_DISCARD, DX_SWITCH, DX_CASE, DX_DEFAULT, DX_ENDSWITCH, DX_LOOP,
 	     DX_ENDLOOP, DX_ELSE, DX_ENDIF, DX_BREAK, DX_CONTINUE, DX_RET:
@@ -117,7 +117,7 @@ dxo_dst_count :: proc(opcode: u32) -> int {
 	return 1
 }
 
-dxo_set_opcode :: proc(ins: ^Dxo_Ins, opcode: u32) {
+dxo_set_opcode :: proc(ins: ^DXO_Ins, opcode: u32) {
 	ins.opcode = opcode
 	ins.class = dxo_class(opcode)
 	ins.dst_count = dxo_dst_count(opcode)
@@ -134,10 +134,10 @@ dxo_float_modifiers :: proc(opcode: u32) -> bool {
 	return false
 }
 
-dxo_decode_operand :: proc(o: ^Dxo, code: []u32, at: ^int) -> (index: int, ok: bool) {
+dxo_decode_operand :: proc(o: ^DXO, code: []u32, at: ^int) -> (index: int, ok: bool) {
 	token := code[at^]
 	at^ += 1
-	op := Dxo_Operand {
+	op := DXO_Operand {
 		type = token >> 12 & 0xff,
 		comps = token & 3,
 		mode = token >> 2 & 3,
@@ -219,7 +219,7 @@ dxo_decode_operand :: proc(o: ^Dxo, code: []u32, at: ^int) -> (index: int, ok: b
 	return index, true
 }
 
-dxo_encode_operand :: proc(o: ^Dxo, out: ^[dynamic]u32, index: int) {
+dxo_encode_operand :: proc(o: ^DXO, out: ^[dynamic]u32, index: int) {
 	op := o.ops[index]
 	token := op.comps | op.mode << 2 | op.sel << 4 | op.type << 12 | op.dims << 20
 	token |= op.rep[0] << 22 | op.rep[1] << 25
@@ -245,11 +245,15 @@ dxo_encode_operand :: proc(o: ^Dxo, out: ^[dynamic]u32, index: int) {
 	}
 }
 
-dxo_null :: proc() -> Dxo_Operand {
-	return { type = DXO_NULL, rel = { -1, -1 } }
+dxo_imm :: proc(values: [4]u32, single: bool) -> DXO_Operand {
+	if single {
+		return { type = DXO_IMM, comps = 1, imm = { values[0], 0, 0, 0 }, rel = { -1, -1 } }
+	}
+
+	return { type = DXO_IMM, comps = 2, imm = values, rel = { -1, -1 } }
 }
 
-dxo_entry :: proc(op: Dxo_Operand, k: u32) -> u32 {
+dxo_entry :: proc(op: DXO_Operand, k: u32) -> u32 {
 	if op.mode == 2 {
 		return op.sel & 3
 	}
@@ -257,7 +261,7 @@ dxo_entry :: proc(op: Dxo_Operand, k: u32) -> u32 {
 	return op.sel >> (k * 2) & 3
 }
 
-dxo_write_mask :: proc(op: Dxo_Operand) -> u32 {
+dxo_write_mask :: proc(op: DXO_Operand) -> u32 {
 	if op.type == DXO_NULL {
 		return 0
 	}
@@ -273,7 +277,7 @@ dxo_write_mask :: proc(op: Dxo_Operand) -> u32 {
 	return 0
 }
 
-dxo_read_comps :: proc(op: Dxo_Operand, positions: u32) -> u32 {
+dxo_read_comps :: proc(op: DXO_Operand, positions: u32) -> u32 {
 	if op.comps == 1 {
 		return 1
 	}
@@ -301,7 +305,7 @@ dxo_read_comps :: proc(op: Dxo_Operand, positions: u32) -> u32 {
 	return comps
 }
 
-dxo_positions :: proc(o: ^Dxo, ins: Dxo_Ins) -> u32 {
+dxo_positions :: proc(o: ^DXO, ins: DXO_Ins) -> u32 {
 	if ins.class != .Componentwise {
 		return 0xf
 	}
@@ -325,7 +329,7 @@ dxo_get_bits :: proc(set: []u64, reg: u32) -> u32 {
 	return u32(set[bit / 64] >> uint(bit % 64) & 0xf)
 }
 
-dxo_rel_reads :: proc(o: ^Dxo, reads: []u64, index: int) {
+dxo_rel_reads :: proc(o: ^DXO, reads: []u64, index: int) {
 	op := o.ops[index]
 
 	for d in 0..<int(op.dims) {
@@ -343,7 +347,7 @@ dxo_rel_reads :: proc(o: ^Dxo, reads: []u64, index: int) {
 	}
 }
 
-dxo_effects :: proc(o: ^Dxo, ins: Dxo_Ins, reads: []u64, kills: []u64) {
+dxo_effects :: proc(o: ^DXO, ins: DXO_Ins, reads: []u64, kills: []u64) {
 	dst_count := ins.dst_count
 	positions := dxo_positions(o, ins)
 
@@ -366,7 +370,7 @@ dxo_effects :: proc(o: ^Dxo, ins: Dxo_Ins, reads: []u64, kills: []u64) {
 	}
 }
 
-dxo_compact :: proc(o: ^Dxo) {
+dxo_compact :: proc(o: ^DXO) {
 	kept := 0
 
 	for ins in o.ins {
@@ -381,7 +385,7 @@ dxo_compact :: proc(o: ^Dxo) {
 	resize(&o.ins, kept)
 }
 
-dxo_clean_flow :: proc(o: ^Dxo) -> bool {
+dxo_clean_flow :: proc(o: ^DXO) -> bool {
 	changed := false
 
 	for i in 0..<len(o.ins) - 1 {
@@ -419,7 +423,7 @@ dxo_clean_flow :: proc(o: ^Dxo) -> bool {
 	return changed
 }
 
-dxo_structure :: proc(o: ^Dxo) -> bool {
+dxo_structure :: proc(o: ^DXO) -> bool {
 	n := len(o.ins)
 	o.end_at = make([]int, n, o.allocator)
 	o.else_at = make([]int, n, o.allocator)
@@ -523,19 +527,8 @@ dxo_structure :: proc(o: ^Dxo) -> bool {
 	return true
 }
 
-dxo_or_live_in :: proc(o: ^Dxo, out: []u64, at: int) {
-	if at >= len(o.ins) {
-		return
-	}
 
-	w := o.words
-
-	for k in 0..<w {
-		out[k] |= o.live_in[at * w + k]
-	}
-}
-
-dxo_successors :: proc(o: ^Dxo, i: int, out: ^[dynamic]int) {
+dxo_successors :: proc(o: ^DXO, i: int, out: ^[dynamic]int) {
 	switch o.ins[i].opcode & 0x7ff {
 	case DX_RET:
 
@@ -585,7 +578,7 @@ dxo_successors :: proc(o: ^Dxo, i: int, out: ^[dynamic]int) {
 	}
 }
 
-dxo_definitions :: proc(o: ^Dxo) {
+dxo_definitions :: proc(o: ^DXO) {
 	n := len(o.ins)
 	w := o.words
 	o.defined_in = make([]u64, n * w, o.allocator)
@@ -616,7 +609,7 @@ dxo_definitions :: proc(o: ^Dxo) {
 	}
 }
 
-dxo_liveness :: proc(o: ^Dxo) {
+dxo_liveness :: proc(o: ^DXO) {
 	n := len(o.ins)
 	w := o.words
 	reads := make([]u64, n * w, o.allocator)
@@ -640,7 +633,13 @@ dxo_liveness :: proc(o: ^Dxo) {
 			slice.zero(out)
 
 			for s in o.succ[o.succ_start[i]:o.succ_start[i + 1]] {
-				dxo_or_live_in(o, out, s)
+				if s >= n {
+					continue
+				}
+
+				for k in 0..<w {
+					out[k] |= o.live_in[s * w + k]
+				}
 			}
 
 			for k in 0..<w {
@@ -659,7 +658,7 @@ dxo_liveness :: proc(o: ^Dxo) {
 	}
 }
 
-dxo_narrow_immediates :: proc(o: ^Dxo, ins: Dxo_Ins) {
+dxo_narrow_immediates :: proc(o: ^DXO, ins: DXO_Ins) {
 	positions := dxo_positions(o, ins)
 
 	if bits.count_ones(positions) != 1 {
@@ -686,7 +685,7 @@ dxo_narrow_immediates :: proc(o: ^Dxo, ins: Dxo_Ins) {
 	}
 }
 
-dxo_remove_dead :: proc(o: ^Dxo) -> bool {
+dxo_remove_dead :: proc(o: ^DXO) -> bool {
 	changed := false
 	w := o.words
 
@@ -733,7 +732,7 @@ dxo_remove_dead :: proc(o: ^Dxo) -> bool {
 				continue
 			}
 
-			op^ = dxo_null()
+			op^ = { type = DXO_NULL, rel = { -1, -1 } }
 		}
 
 		if !needed {
@@ -750,7 +749,7 @@ dxo_remove_dead :: proc(o: ^Dxo) -> bool {
 	return changed
 }
 
-dxo_operand_reads :: proc(o: ^Dxo, index: int, positions: u32, is_dst: bool, reg: u32) -> u32 {
+dxo_operand_reads :: proc(o: ^DXO, index: int, positions: u32, is_dst: bool, reg: u32) -> u32 {
 	op := o.ops[index]
 	comps: u32
 
@@ -768,12 +767,12 @@ dxo_operand_reads :: proc(o: ^Dxo, index: int, positions: u32, is_dst: bool, reg
 }
 
 dxo_coalesce_safe :: proc(
-	o: ^Dxo,
+	o: ^DXO,
 	first: int,
 	last: int,
 	t: u32,
 	t_comps: u32,
-	dst: Dxo_Operand,
+	dst: DXO_Operand,
 	d_comps: u32,
 ) -> bool {
 	for k in first..<last {
@@ -824,7 +823,7 @@ dxo_coalesce_safe :: proc(
 	return true
 }
 
-dxo_coalesce :: proc(o: ^Dxo) -> bool {
+dxo_coalesce :: proc(o: ^DXO) -> bool {
 	w := o.words
 	changed := false
 	touched_temps := make([]bool, o.temps, o.allocator)
@@ -1043,8 +1042,12 @@ dxo_coalesce :: proc(o: ^Dxo) -> bool {
 			op.rep = dst.rep
 			op.index = dst.index
 
-			if !identity {
-				dxo_reswizzle(o, ins, new_mask, from)
+			if identity {
+				continue
+			}
+
+			for s in ins.dst_count..<ins.count {
+				dxo_remap_operand(&o.ops[o.args[ins.first + s]], new_mask, from)
 			}
 		}
 
@@ -1065,7 +1068,7 @@ dxo_coalesce :: proc(o: ^Dxo) -> bool {
 	return changed
 }
 
-dxo_find_mul :: proc(o: ^Dxo, at: int, t: u32, comps: u32) -> int {
+dxo_find_mul :: proc(o: ^DXO, at: int, t: u32, comps: u32) -> int {
 	for k := at - 1; k >= 0; k -= 1 {
 		ki := o.ins[k]
 
@@ -1154,51 +1157,33 @@ dxo_find_mul :: proc(o: ^Dxo, at: int, t: u32, comps: u32) -> int {
 }
 
 dxo_fuse_operand :: proc(
-	o: ^Dxo,
+	o: ^DXO,
 	source: int,
 	positions: u32,
-	t_op: Dxo_Operand,
+	t_op: DXO_Operand,
 	negate: bool,
 ) -> int {
 	op := o.ops[source]
-	first := dxo_entry(t_op, bits.trailing_zeros(positions))
+	from: [4]u32
 
-	if op.type == DXO_IMM && op.comps == 2 {
-		values: [4]u32
-
-		for k in 0..<u32(4) {
-			if positions & (1 << k) != 0 {
-				values[k] = op.imm[dxo_entry(t_op, k)]
-			}
-		}
-
-		op.imm = values
-	} else if op.comps == 2 && op.mode == 1 {
-		sel: u32
-
-		for k in 0..<u32(4) {
-			r := positions & (1 << k) != 0 ? dxo_entry(t_op, k) : first
-			sel |= dxo_entry(op, r) << (k * 2)
-		}
-
-		op.sel = sel
+	for k in 0..<u32(4) {
+		from[k] = dxo_entry(t_op, k)
 	}
 
-	if negate {
-		if op.type == DXO_IMM {
-			for &v in op.imm {
-				v ~= 0x80000000
-			}
-		} else {
-			op.mods = dxo_combine_mods(op.mods, 1)
+	dxo_remap_operand(&op, positions, from)
+
+	if negate && op.type == DXO_IMM {
+		for &v in op.imm {
+			v = dxo_apply_mods(v, 1)
 		}
+	} else if negate {
+		op.mods = dxo_combine_mods(op.mods, 1)
 	}
 
 	append(&o.ops, op)
 	return len(o.ops) - 1
 }
-
-dxo_fuse_mad :: proc(o: ^Dxo) -> bool {
+dxo_fuse_mad :: proc(o: ^DXO) -> bool {
 	w := o.words
 	changed := false
 
@@ -1266,7 +1251,7 @@ dxo_fuse_mad :: proc(o: ^Dxo) -> bool {
 	return changed
 }
 
-dxo_can_reswizzle :: proc(o: ^Dxo, writers: [][2]int) -> bool {
+dxo_can_reswizzle :: proc(o: ^DXO, writers: [][2]int) -> bool {
 	for wr in writers {
 		ins := o.ins[wr[0]]
 
@@ -1294,44 +1279,38 @@ dxo_can_reswizzle :: proc(o: ^Dxo, writers: [][2]int) -> bool {
 	return true
 }
 
-dxo_reswizzle :: proc(o: ^Dxo, ins: Dxo_Ins, new_mask: u32, from: [4]u32) {
-	first := bits.trailing_zeros(new_mask)
-
-	for a in ins.dst_count..<ins.count {
-		op := &o.ops[o.args[ins.first + a]]
-
-		if op.comps != 2 {
-			continue
-		}
-
-		if op.type == DXO_IMM {
-			values: [4]u32
-
-			for c in 0..<u32(4) {
-				if new_mask & (1 << c) != 0 {
-					values[c] = op.imm[from[c]]
-				}
-			}
-
-			op.imm = values
-			continue
-		}
-
-		if op.mode != 1 {
-			continue
-		}
-
-		sel: u32
-
-		for c in 0..<u32(4) {
-			source := new_mask & (1 << c) != 0 ? from[c] : from[first]
-			sel |= dxo_entry(op^, source) << (c * 2)
-		}
-
-		op.sel = sel
+dxo_remap_operand :: proc(op: ^DXO_Operand, positions: u32, from: [4]u32) {
+	if op.comps != 2 {
+		return
 	}
-}
 
+	if op.type == DXO_IMM {
+		values: [4]u32
+
+		for k in 0..<u32(4) {
+			if positions & (1 << k) != 0 {
+				values[k] = op.imm[from[k]]
+			}
+		}
+
+		op.imm = values
+		return
+	}
+
+	if op.mode != 1 {
+		return
+	}
+
+	first := from[bits.trailing_zeros(positions)]
+	sel: u32
+
+	for k in 0..<u32(4) {
+		source := positions & (1 << k) != 0 ? from[k] : first
+		sel |= dxo_entry(op^, source) << (k * 2)
+	}
+
+	op.sel = sel
+}
 dxo_combine_mods :: proc(inner: u32, outer: u32) -> u32 {
 	if outer == 2 {
 		return 2
@@ -1364,7 +1343,7 @@ dxo_apply_mods :: proc(value: u32, mods: u32) -> u32 {
 	return value
 }
 
-dxo_copy_source :: proc(src: Dxo_Operand, c: u32) -> Dxo_Copy {
+dxo_copy_source :: proc(src: DXO_Operand, c: u32) -> DXO_Copy {
 	if src.type == DXO_IMM {
 		if src.mods != 0 {
 			return {}
@@ -1422,7 +1401,7 @@ dxo_copy_source :: proc(src: Dxo_Operand, c: u32) -> Dxo_Copy {
 	return {}
 }
 
-dxo_lookup :: proc(table: []Dxo_Copy, slot: u32) -> Dxo_Copy {
+dxo_lookup :: proc(table: []DXO_Copy, slot: u32) -> DXO_Copy {
 	for i := len(table) - 1; i >= 0; i -= 1 {
 		if table[i].slot == slot {
 			return table[i]
@@ -1432,7 +1411,7 @@ dxo_lookup :: proc(table: []Dxo_Copy, slot: u32) -> Dxo_Copy {
 	return {}
 }
 
-dxo_kill :: proc(table: ^[dynamic]Dxo_Copy, reg: u32, comp: u32) {
+dxo_kill :: proc(table: ^[dynamic]DXO_Copy, reg: u32, comp: u32) {
 	kept := 0
 
 	for e in table {
@@ -1451,8 +1430,8 @@ dxo_kill :: proc(table: ^[dynamic]Dxo_Copy, reg: u32, comp: u32) {
 	resize(table, kept)
 }
 
-dxo_record_writes :: proc(o: ^Dxo, ins: Dxo_Ins, table: ^[dynamic]Dxo_Copy) {
-	copies: [4]Dxo_Copy
+dxo_record_writes :: proc(o: ^DXO, ins: DXO_Ins, table: ^[dynamic]DXO_Copy) {
+	copies: [4]DXO_Copy
 	is_copy := ins.opcode == DX_MOV
 
 	if is_copy {
@@ -1500,7 +1479,7 @@ dxo_record_writes :: proc(o: ^Dxo, ins: Dxo_Ins, table: ^[dynamic]Dxo_Copy) {
 		}
 	}
 }
-dxo_substitute :: proc(o: ^Dxo, ins: Dxo_Ins, table: []Dxo_Copy, defined: []u64) -> bool {
+dxo_substitute :: proc(o: ^DXO, ins: DXO_Ins, table: []DXO_Copy, defined: []u64) -> bool {
 	positions := dxo_positions(o, ins)
 	float_mods := dxo_float_modifiers(ins.opcode)
 	changed := false
@@ -1522,7 +1501,7 @@ dxo_substitute :: proc(o: ^Dxo, ins: Dxo_Ins, table: []Dxo_Copy, defined: []u64)
 		}
 
 		reads := op.mode == 2 ? 1 : positions
-		entries: [4]Dxo_Copy
+		entries: [4]DXO_Copy
 		first := -1
 		ok := true
 		known := dxo_get_bits(defined, op.index[0])
@@ -1580,11 +1559,7 @@ dxo_substitute :: proc(o: ^Dxo, ins: Dxo_Ins, table: []Dxo_Copy, defined: []u64)
 		}
 
 		if first < 0 {
-			if op.mode == 2 {
-				op^ = { type = DXO_IMM, comps = 1, rel = { -1, -1 } }
-			} else {
-				op^ = { type = DXO_IMM, comps = 2, rel = { -1, -1 } }
-			}
+			op^ = dxo_imm({}, op.mode == 2)
 
 			changed = true
 			continue
@@ -1605,11 +1580,7 @@ dxo_substitute :: proc(o: ^Dxo, ins: Dxo_Ins, table: []Dxo_Copy, defined: []u64)
 				}
 			}
 
-			if op.mode == 2 {
-				op^ = { type = DXO_IMM, comps = 1, imm = { values[0], 0, 0, 0 }, rel = { -1, -1 } }
-			} else {
-				op^ = { type = DXO_IMM, comps = 2, imm = values, rel = { -1, -1 } }
-			}
+			op^ = dxo_imm(values, op.mode == 2)
 
 			changed = true
 			continue
@@ -1666,14 +1637,14 @@ dxo_substitute :: proc(o: ^Dxo, ins: Dxo_Ins, table: []Dxo_Copy, defined: []u64)
 	return changed
 }
 
-dxo_propagate_copies :: proc(o: ^Dxo) -> bool {
+dxo_propagate_copies :: proc(o: ^DXO) -> bool {
 	Frame :: struct {
-		at_if: []Dxo_Copy,
-		then_end: []Dxo_Copy,
+		at_if: []DXO_Copy,
+		then_end: []DXO_Copy,
 		has_else: bool,
 	}
 
-	table := make([dynamic]Dxo_Copy, 0, 64, o.allocator)
+	table := make([dynamic]DXO_Copy, 0, 64, o.allocator)
 	frames := make([dynamic]Frame, 0, 8, o.allocator)
 	changed := false
 	w := o.words
@@ -1779,7 +1750,7 @@ dxo_merge_state :: proc(
 }
 
 dxo_split_use :: proc(
-	o: ^Dxo,
+	o: ^DXO,
 	parent: ^[dynamic]int,
 	node_of: []int,
 	state: []int,
@@ -1822,7 +1793,7 @@ dxo_split_use :: proc(
 	}
 }
 
-dxo_split :: proc(o: ^Dxo) {
+dxo_split :: proc(o: ^DXO) {
 	Frame :: struct {
 		header: int,
 		saved: []int,
@@ -2007,7 +1978,7 @@ dxo_split :: proc(o: ^Dxo) {
 }
 
 dxo_split_assign :: proc(
-	o: ^Dxo,
+	o: ^DXO,
 	parent: []int,
 	node_of: []int,
 	remap: []int,
@@ -2035,7 +2006,7 @@ dxo_split_assign :: proc(
 }
 
 
-dxo_imm_all :: proc(op: Dxo_Operand, positions: u32, value: u32) -> bool {
+dxo_imm_all :: proc(op: DXO_Operand, positions: u32, value: u32) -> bool {
 	if op.type != DXO_IMM {
 		return false
 	}
@@ -2176,11 +2147,11 @@ dxo_fold :: proc(opcode: u32, a: u32, b: u32, c: u32) -> (value: u32, ok: bool) 
 	return 0, false
 }
 
-dxo_imm_value :: proc(op: Dxo_Operand, k: u32) -> u32 {
+dxo_imm_value :: proc(op: DXO_Operand, k: u32) -> u32 {
 	return op.comps == 1 ? op.imm[0] : op.imm[k]
 }
 
-dxo_fold_constants :: proc(o: ^Dxo, ins: ^Dxo_Ins) -> bool {
+dxo_fold_constants :: proc(o: ^DXO, ins: ^DXO_Ins) -> bool {
 	if ins.class != .Componentwise {
 		return false
 	}
@@ -2243,22 +2214,25 @@ dxo_fold_constants :: proc(o: ^Dxo, ins: ^Dxo_Ins) -> bool {
 		values[k] = value
 	}
 
-	imm := Dxo_Operand { type = DXO_IMM, comps = 2, imm = values, rel = { -1, -1 } }
+	single := bits.count_ones(positions) == 1
 
-	if bits.count_ones(positions) == 1 {
-		imm.comps = 1
-		imm.imm[0] = values[bits.trailing_zeros(positions)]
+	if single {
+		values[0] = values[bits.trailing_zeros(positions)]
 	}
 
-	append(&o.ops, imm)
-	o.args[ins.first] = dst
-	o.args[ins.first + 1] = len(o.ops) - 1
-	dxo_set_opcode(ins, DX_MOV)
-	ins.count = 2
+	append(&o.ops, dxo_imm(values, single))
+	dxo_become_mov(o, ins, dst, len(o.ops) - 1)
 	return true
 }
 
-dxo_fold_branch :: proc(o: ^Dxo, i: int) -> bool {
+dxo_become_mov :: proc(o: ^DXO, ins: ^DXO_Ins, dst: int, src: int) {
+	o.args[ins.first] = dst
+	o.args[ins.first + 1] = src
+	dxo_set_opcode(ins, DX_MOV)
+	ins.count = 2
+}
+
+dxo_fold_branch :: proc(o: ^DXO, i: int) -> bool {
 	ins := &o.ins[i]
 	opcode := ins.opcode & 0x7ff
 
@@ -2307,7 +2281,7 @@ dxo_fold_branch :: proc(o: ^Dxo, i: int) -> bool {
 	return true
 }
 
-dxo_simplify :: proc(o: ^Dxo) -> bool {
+dxo_simplify :: proc(o: ^DXO) -> bool {
 	NEG_ZERO :: 0x80000000
 	ONE :: 0x3f800000
 	changed := false
@@ -2351,52 +2325,29 @@ dxo_simplify :: proc(o: ^Dxo) -> bool {
 			}
 
 			if truth == 1 {
-				args[1] = args[2]
+				dxo_become_mov(o, &ins, args[0], args[2])
 			} else if truth == 2 {
-				args[1] = args[3]
+				dxo_become_mov(o, &ins, args[0], args[3])
 			} else {
 				break
 			}
 
-			dxo_set_opcode(&ins, DX_MOV)
-			ins.count = 2
 			changed = true
 
-		case DX_ADD:
-			if dxo_imm_all(o.ops[args[2]], positions, NEG_ZERO) {
-				dxo_set_opcode(&ins, DX_MOV)
-				ins.count = 2
-				changed = true
-			} else if dxo_imm_all(o.ops[args[1]], positions, NEG_ZERO) {
-				args[1] = args[2]
-				dxo_set_opcode(&ins, DX_MOV)
-				ins.count = 2
-				changed = true
-			}
+		case DX_ADD, DX_MUL, DX_AND, DX_OR, DX_XOR, DX_IADD:
+			identity := u32(0)
 
-		case DX_MUL:
-			if dxo_imm_all(o.ops[args[2]], positions, ONE) {
-				dxo_set_opcode(&ins, DX_MOV)
-				ins.count = 2
-				changed = true
-			} else if dxo_imm_all(o.ops[args[1]], positions, ONE) {
-				args[1] = args[2]
-				dxo_set_opcode(&ins, DX_MOV)
-				ins.count = 2
-				changed = true
+			switch ins.opcode {
+			case DX_ADD: identity = NEG_ZERO
+			case DX_MUL: identity = ONE
+			case DX_AND: identity = 0xffffffff
 			}
-
-		case DX_AND, DX_OR, DX_XOR, DX_IADD:
-			identity := ins.opcode == DX_AND ? u32(0xffffffff) : 0
 
 			if dxo_imm_all(o.ops[args[2]], positions, identity) {
-				dxo_set_opcode(&ins, DX_MOV)
-				ins.count = 2
+				dxo_become_mov(o, &ins, args[0], args[1])
 				changed = true
 			} else if dxo_imm_all(o.ops[args[1]], positions, identity) {
-				args[1] = args[2]
-				dxo_set_opcode(&ins, DX_MOV)
-				ins.count = 2
+				dxo_become_mov(o, &ins, args[0], args[2])
 				changed = true
 			}
 
@@ -2420,8 +2371,7 @@ dxo_simplify :: proc(o: ^Dxo) -> bool {
 			}
 
 			if zero {
-				dxo_set_opcode(&ins, DX_MOV)
-				ins.count = 2
+				dxo_become_mov(o, &ins, args[0], args[1])
 				changed = true
 			}
 
@@ -2433,19 +2383,12 @@ dxo_simplify :: proc(o: ^Dxo) -> bool {
 			lo_positions := dxo_write_mask(o.ops[args[1]])
 
 			if dxo_imm_all(o.ops[args[3]], lo_positions, 1) {
-				args[0] = args[1]
-				args[1] = args[2]
-				dxo_set_opcode(&ins, DX_MOV)
-				ins.count = 2
+				dxo_become_mov(o, &ins, args[1], args[2])
 				changed = true
 			} else if dxo_imm_all(o.ops[args[2]], lo_positions, 1) {
-				args[0] = args[1]
-				args[1] = args[3]
-				dxo_set_opcode(&ins, DX_MOV)
-				ins.count = 2
+				dxo_become_mov(o, &ins, args[1], args[3])
 				changed = true
 			}
-
 		case DX_MAD:
 			if dxo_imm_all(o.ops[args[2]], positions, ONE) {
 				args[2] = args[3]
@@ -2465,7 +2408,7 @@ dxo_simplify :: proc(o: ^Dxo) -> bool {
 	return changed
 }
 
-dxo_cse_dst :: proc(o: ^Dxo, ins: Dxo_Ins) -> int {
+dxo_cse_dst :: proc(o: ^DXO, ins: DXO_Ins) -> int {
 	if ins.class == .Flow {
 		return -1
 	}
@@ -2515,10 +2458,10 @@ dxo_cse_dst :: proc(o: ^Dxo, ins: Dxo_Ins) -> int {
 }
 
 dxo_cse_match :: proc(
-	o: ^Dxo,
-	ins: ^Dxo_Ins,
+	o: ^DXO,
+	ins: ^DXO_Ins,
 	dst: int,
-	avail: []Dxo_Avail,
+	avail: []DXO_Avail,
 	version: []u32,
 ) -> bool {
 	mask := dxo_write_mask(o.ops[dst])
@@ -2581,7 +2524,7 @@ dxo_cse_match :: proc(
 			continue
 		}
 
-		append(&o.ops, Dxo_Operand {
+		append(&o.ops, DXO_Operand {
 			type = DXO_TEMP,
 			comps = 2,
 			mode = 1,
@@ -2590,18 +2533,15 @@ dxo_cse_match :: proc(
 			index = { entry.dst, 0 },
 			rel = { -1, -1 },
 		})
-		o.args[ins.first] = dst
-		o.args[ins.first + 1] = len(o.ops) - 1
-		dxo_set_opcode(ins, DX_MOV)
-		ins.count = 2
+		dxo_become_mov(o, ins, dst, len(o.ops) - 1)
 		return true
 	}
 
 	return false
 }
 
-dxo_cse :: proc(o: ^Dxo) -> bool {
-	avail := make([dynamic]Dxo_Avail, 0, 32, o.allocator)
+dxo_cse :: proc(o: ^DXO) -> bool {
+	avail := make([dynamic]DXO_Avail, 0, 32, o.allocator)
 	version := make([]u32, o.temps, o.allocator)
 	changed := false
 
@@ -2641,7 +2581,7 @@ dxo_cse :: proc(o: ^Dxo) -> bool {
 			continue
 		}
 
-		entry := Dxo_Avail { opcode = ins.opcode, ins = i, dst = o.ops[dst].index[0] }
+		entry := DXO_Avail { opcode = ins.opcode, ins = i, dst = o.ops[dst].index[0] }
 		reads_dst := false
 
 		for a in dst_count..<ins.count {
@@ -2672,7 +2612,7 @@ dxo_cse :: proc(o: ^Dxo) -> bool {
 
 	return changed
 }
-dxo_merge_color :: proc(o: ^Dxo, pack: bool) -> (merged: bool, renumbered: bool) {
+dxo_merge_color :: proc(o: ^DXO, pack: bool) -> (merged: bool) {
 	count := o.temps
 	w := o.words
 	row := (count + 63) / 64
@@ -2811,6 +2751,8 @@ dxo_merge_color :: proc(o: ^Dxo, pack: bool) -> (merged: bool, renumbered: bool)
 		colors = max(colors, pick + 1)
 	}
 
+	renumbered := colors != count
+
 	for v in 0..<count {
 		color[v] = color[dxo_find(parent, v)]
 
@@ -2829,10 +2771,6 @@ dxo_merge_color :: proc(o: ^Dxo, pack: bool) -> (merged: bool, renumbered: bool)
 		}
 	}
 
-	if colors != count {
-		renumbered = true
-	}
-
 	o.temps = colors
 	o.words = max(1, (colors * 4 + 63) / 64)
 
@@ -2847,7 +2785,7 @@ dxo_merge_color :: proc(o: ^Dxo, pack: bool) -> (merged: bool, renumbered: bool)
 	return
 }
 
-dxo_remap_set :: proc(o: ^Dxo, set: []u64, old_words: int, color: []int) -> []u64 {
+dxo_remap_set :: proc(o: ^DXO, set: []u64, old_words: int, color: []int) -> []u64 {
 	n := len(o.ins)
 	w := o.words
 	out := make([]u64, n * w, o.allocator)
@@ -2868,7 +2806,7 @@ dxo_remap_set :: proc(o: ^Dxo, set: []u64, old_words: int, color: []int) -> []u6
 	return out
 }
 
-dxo_identity_copy :: proc(o: ^Dxo, ins: Dxo_Ins) -> bool {
+dxo_identity_copy :: proc(o: ^DXO, ins: DXO_Ins) -> bool {
 	if ins.opcode != DX_MOV {
 		return false
 	}
@@ -2902,7 +2840,8 @@ dxo_identity_copy :: proc(o: ^Dxo, ins: Dxo_Ins) -> bool {
 
 	return true
 }
-dxo_recolor :: proc(o: ^Dxo, index: int, color: []int) {
+
+dxo_recolor :: proc(o: ^DXO, index: int, color: []int) {
 	op := &o.ops[index]
 
 	if op.type == DXO_TEMP {
@@ -2916,16 +2855,26 @@ dxo_recolor :: proc(o: ^Dxo, index: int, color: []int) {
 	}
 }
 
+dxo_prepare :: proc(o: ^DXO) -> bool {
+	dxo_compact(o)
+
+	if dxo_clean_flow(o) {
+		dxo_compact(o)
+	}
+
+	return dxo_structure(o)
+}
+
 dx_optimize :: proc(g: ^Dx) {
 	c := g.c
-	o := Dxo {
+	o := DXO {
 		allocator = c.allocator,
 		temps = int(g.max_temps),
 	}
 	o.words = max(1, (o.temps * 4 + 63) / 64)
-	o.ins = make([dynamic]Dxo_Ins, 0, len(g.code) / 4 + 8, c.allocator)
+	o.ins = make([dynamic]DXO_Ins, 0, len(g.code) / 4 + 8, c.allocator)
 	o.args = make([dynamic]int, 0, len(g.code) / 2 + 8, c.allocator)
-	o.ops = make([dynamic]Dxo_Operand, 0, len(g.code) / 2 + 8, c.allocator)
+	o.ops = make([dynamic]DXO_Operand, 0, len(g.code) / 2 + 8, c.allocator)
 	at := 0
 
 	for at < len(g.code) {
@@ -2945,7 +2894,7 @@ dx_optimize :: proc(g: ^Dx) {
 		}
 
 		end := at + length
-		ins := Dxo_Ins {
+		ins := DXO_Ins {
 			opcode = token & 0x00ffffff,
 			class = dxo_class(token),
 			dst_count = dxo_dst_count(token),
@@ -2980,13 +2929,7 @@ dx_optimize :: proc(g: ^Dx) {
 	pack := false
 
 	for pass in 0..<16 {
-		dxo_compact(&o)
-
-		if dxo_clean_flow(&o) {
-			dxo_compact(&o)
-		}
-
-		if !dxo_structure(&o) {
+		if !dxo_prepare(&o) {
 			return
 		}
 
@@ -2998,7 +2941,7 @@ dx_optimize :: proc(g: ^Dx) {
 			pack = o.temps * len(o.ins) > 1_000_000
 		}
 
-		changed, _ := dxo_merge_color(&o, pack)
+		changed := dxo_merge_color(&o, pack)
 		dxo_definitions(&o)
 
 		if dxo_remove_dead(&o) {
@@ -3032,13 +2975,7 @@ dx_optimize :: proc(g: ^Dx) {
 	}
 
 	if !converged {
-		dxo_compact(&o)
-
-		if dxo_clean_flow(&o) {
-			dxo_compact(&o)
-		}
-
-		if !dxo_structure(&o) {
+		if !dxo_prepare(&o) {
 			return
 		}
 
