@@ -6757,6 +6757,7 @@ compile_shader_from_files :: proc(
 	vertex_filename: string,
 	fragment_filename: string,
 	allocator := context.allocator,
+	debug_info := ODIN_DEBUG,
 ) -> (Compiled_Shader, bool) #optional_ok {
 	load_include :: proc(filename: string, allocator: runtime.Allocator) -> ([]u8, bool) {
 		return read_entire_file(filename, allocator)
@@ -6796,7 +6797,7 @@ compile_shader_from_files :: proc(
 		vertex_name,
 		fragment_name,
 		load_include,
-		{ targets = { s.rb.shader_format } },
+		{ targets = { s.rb.shader_format }, debug_info = debug_info },
 		allocator,
 		frame_allocator,
 		frame_allocator,
@@ -6825,12 +6826,13 @@ compile_shader_from_bytes :: proc(
 	vertex_source: []u8,
 	fragment_source: []u8,
 	allocator := context.allocator,
+	debug_info := ODIN_DEBUG,
 	load_include: Compile_Shader_From_Bytes_Find_Include = nil,
 ) -> (Compiled_Shader, bool) #optional_ok {
 	compiled, error, ok := sc.compile_from_bytes(
 		vertex_source,
 		fragment_source,
-		{ targets = { s.rb.shader_format } },
+		{ targets = { s.rb.shader_format }, debug_info = debug_info },
 		allocator,
 		frame_allocator,
 		frame_allocator,

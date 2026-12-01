@@ -24,6 +24,7 @@ Load_Include_Proc :: proc(filename: string, allocator: runtime.Allocator) -> (da
 Compile_Options :: struct {
 	targets: bit_set[Target],
 	no_optimization: bool,
+	debug_info: bool,
 }
 
 Source_File :: struct {

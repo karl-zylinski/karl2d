@@ -1417,6 +1417,7 @@ compile_shader_from_files :: proc(
 	vertex_filename: string,
 	fragment_filename: string,
 	allocator := context.allocator,
+	debug_info := ODIN_DEBUG,
 ) -> (Compiled_Shader, bool) #optional_ok
 
 Compile_Shader_From_Bytes_Find_Include :: #type proc(
@@ -1435,6 +1436,7 @@ compile_shader_from_bytes :: proc(
 	vertex_source: []u8,
 	fragment_source: []u8,
 	allocator := context.allocator,
+	debug_info := ODIN_DEBUG,
 	load_include: Compile_Shader_From_Bytes_Find_Include = nil,
 ) -> (Compiled_Shader, bool) #optional_ok
 
