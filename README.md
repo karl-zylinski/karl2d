@@ -17,7 +17,7 @@ Support the project by becoming a sponsor here on [GitHub](https://github.com/sp
 - Touch support on Web and Android
 - Custom shader compiler that takes GLSL and turns it into whatever the renderer on each platform needs, including debug information
 - Few dependencies: The library attempts to contain all the code down to the OS/rendering APIs
-- AI agents have an easy time understanding the library thanks to: (1) An easy-to-overview API (2) The agent can read and modify the library all the way down to the OS calls without digging into dependencies.
+- AI agents have an easy time understanding the library thanks to: (1) An easy-to-overview API (2) The agent can read and modify the library all the way down to the OS calls without digging into dependencies (which is good for humans too!).
 
 ## Getting started
 
