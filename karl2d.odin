@@ -191,7 +191,13 @@ init :: proc(
 	) 
 	s.shape_drawing_texture = shape_drawing_texture
 
-	default_shader_compiled := compile_shader_from_bytes(DEFAULT_VERTEX_SHADER, DEFAULT_FRAGMENT_SHADER, frame_allocator)
+	default_shader_compiled := compile_shader_from_bytes(
+		DEFAULT_VERTEX_SHADER,
+		DEFAULT_FRAGMENT_SHADER,
+		frame_allocator,
+		vertex_filename = DEFAULT_VERTEX_SHADER_FILENAME,
+		fragment_filename = DEFAULT_FRAGMENT_SHADER_FILENAME,
+	)
 	
 	s.default_shader = load_shader(default_shader_compiled)
 	s.current_shader = s.default_shader
@@ -6750,7 +6756,7 @@ is_cursor_hidden :: proc() -> bool {
 // Compile a shader so that you can later load it using `load_shader`. See `karl2d/default_shaders`
 // for examples of how the vertex and fragment files can look. If you pass empty string then the
 // default file is used. I.e. if `vertex_filename` is `""` then
-// `karl2d/default_shaders/default_shader_vertex.glsl` is used.
+// `default_shaders/default_shader_vertex.glsl` is used.
 //
 // The returned `Compiled_Shader` will contain data allocated using `allocator`.
 compile_shader_from_files :: proc(
@@ -6769,8 +6775,8 @@ compile_shader_from_files :: proc(
 		return read_entire_file(filename, allocator)
 	}
 
-	vertex_source: []u8 = DEFAULT_VERTEX_SHADER
-	vertex_name := "default_shader_vertex.glsl"
+	vertex_source: []u8
+	vertex_name: string
 
 	if vertex_filename != "" {
 		vertex_ok: bool
@@ -6781,10 +6787,13 @@ compile_shader_from_files :: proc(
 		}
 
 		vertex_name = vertex_filename
+	} else {
+		vertex_source = DEFAULT_VERTEX_SHADER
+		vertex_name = DEFAULT_VERTEX_SHADER_FILENAME
 	}
 
-	fragment_source: []u8 = DEFAULT_FRAGMENT_SHADER
-	fragment_name := "default_shader_fragment.glsl"
+	fragment_source: []u8
+	fragment_name: string
 
 	if fragment_filename != "" {
 		fragment_ok: bool
@@ -6795,6 +6804,9 @@ compile_shader_from_files :: proc(
 		}
 
 		fragment_name = fragment_filename
+	} else {
+		fragment_source = DEFAULT_FRAGMENT_SHADER
+		fragment_name = DEFAULT_FRAGMENT_SHADER_FILENAME
 	}
 
 	compiled, error, ok := sc.compile(
@@ -6817,6 +6829,17 @@ compile_shader_from_files :: proc(
 	return compiled, ok
 }
 
+// When an #include is hit, this is run. It should return the contents of the included file. Return
+// false in the second return value if the included file's data could not be located.
+//
+// `filename` is the file it wants to load. It's the resolved filename, which means: If you are
+// compiling `a/b.glsl` and that shader includes `c/d.glsl` which in turn includes `e.glsl` then
+// `filename == "a/c/e.glsl"`, `included_from == "a/c/d.glsl"` and `root_filename == "a/b.glsl"`
+//
+// `stage` can also be used to identify the shader, if you just need to know if the vertex or
+// fragment stage.
+//
+// Use `allocator` to allocate the returned data.
 Compile_Shader_From_Bytes_Load_Include :: #type proc(
 	filename: string,
 	included_from: string,
@@ -6829,21 +6852,23 @@ Compile_Shader_From_Bytes_Load_Include :: #type proc(
 // one of Karl2Ds default shader source files, pass `k2.DEFAULT_VERTEX_SHADER` or
 // `k2.DEFAULT_FRAGMENT_SHADER`.
 // 
-// The GLSL files can use `#include "filename.glsl"` to load more files. When using
-// `compile_shader_from_files` such includes are resolved automatically. When using this procedure
-// you have to locate the data for each included file yourself. If you are compiling shaders that
-// contain `#include` directives, then pass a procedure to `load_include`. It will be called when
-// the compiler hits the include. It will be your job to return the data for the included file. The
-// filenames passed into `vertex_filename`/`fragment_filename` will be sent into `load_include` as
-// `root_filename`.
+// `vertex_filename`/`fragment_filename` will be used for compilation errors.
+// 
+// About `load_include`: The GLSL files can use `#include "filename.glsl"` to load more files. When
+// using `compile_shader_from_files` such includes are resolved automatically. When using this
+// procedure you have to locate the data for each included file yourself. If you are compiling
+// shaders that contain `#include` directives, then pass a procedure to `load_include`. It will be
+// called when the compiler hits the include. It will be your job to return the data for the
+// included file. The filenames passed into `vertex_filename`/`fragment_filename` will be sent into
+// `load_include` as `root_filename`.
 compile_shader_from_bytes :: proc(
 	vertex_source: []u8,
 	fragment_source: []u8,
 	allocator := context.allocator,
 	debug_info := ODIN_DEBUG,
-	load_include: Compile_Shader_From_Bytes_Load_Include = nil,
 	vertex_filename := "vertex",
 	fragment_filename := "fragment",
+	load_include: Compile_Shader_From_Bytes_Load_Include = nil,
 ) -> (Compiled_Shader, bool) #optional_ok {
 	compiled, error, ok := sc.compile(
 		vertex_source,
@@ -8068,8 +8093,10 @@ Render_Backend_Texture :: distinct Handle
 Render_Target_Handle :: distinct Handle
 Font :: distinct int
 DEFAULT_FONT_DATA :: #load("default_fonts/roboto.ttf")
-DEFAULT_VERTEX_SHADER :: #load("default_shaders/default_shader_vertex.glsl")
-DEFAULT_FRAGMENT_SHADER :: #load("default_shaders/default_shader_fragment.glsl")
+DEFAULT_VERTEX_SHADER_FILENAME :: "default_shaders/default_shader_vertex.glsl"
+DEFAULT_VERTEX_SHADER :: #load(DEFAULT_VERTEX_SHADER_FILENAME)
+DEFAULT_FRAGMENT_SHADER_FILENAME :: "default_shaders/default_shader_fragment.glsl"
+DEFAULT_FRAGMENT_SHADER :: #load(DEFAULT_FRAGMENT_SHADER_FILENAME)
 
 // The cursors an operating system provides out of the box. Use with `set_cursor`.
 //

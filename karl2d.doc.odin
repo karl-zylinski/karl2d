@@ -1410,7 +1410,7 @@ is_cursor_hidden :: proc() -> bool
 // Compile a shader so that you can later load it using `load_shader`. See `karl2d/default_shaders`
 // for examples of how the vertex and fragment files can look. If you pass empty string then the
 // default file is used. I.e. if `vertex_filename` is `""` then
-// `karl2d/default_shaders/default_shader_vertex.glsl` is used.
+// `default_shaders/default_shader_vertex.glsl` is used.
 //
 // The returned `Compiled_Shader` will contain data allocated using `allocator`.
 compile_shader_from_files :: proc(
@@ -1420,6 +1420,17 @@ compile_shader_from_files :: proc(
 	debug_info := ODIN_DEBUG,
 ) -> (Compiled_Shader, bool) #optional_ok
 
+// When an #include is hit, this is run. It should return the contents of the included file. Return
+// false in the second return value if the included file's data could not be located.
+//
+// `filename` is the file it wants to load. It's the resolved filename, which means: If you are
+// compiling `a/b.glsl` and that shader includes `c/d.glsl` which in turn includes `e.glsl` then
+// `filename == "a/c/e.glsl"`, `included_from == "a/c/d.glsl"` and `root_filename == "a/b.glsl"`
+//
+// `stage` can also be used to identify the shader, if you just need to know if the vertex or
+// fragment stage.
+//
+// Use `allocator` to allocate the returned data.
 Compile_Shader_From_Bytes_Load_Include :: #type proc(
 	filename: string,
 	included_from: string,
@@ -1432,21 +1443,23 @@ Compile_Shader_From_Bytes_Load_Include :: #type proc(
 // one of Karl2Ds default shader source files, pass `k2.DEFAULT_VERTEX_SHADER` or
 // `k2.DEFAULT_FRAGMENT_SHADER`.
 // 
-// The GLSL files can use `#include "filename.glsl"` to load more files. When using
-// `compile_shader_from_files` such includes are resolved automatically. When using this procedure
-// you have to locate the data for each included file yourself. If you are compiling shaders that
-// contain `#include` directives, then pass a procedure to `load_include`. It will be called when
-// the compiler hits the include. It will be your job to return the data for the included file. The
-// filenames passed into `vertex_filename`/`fragment_filename` will be sent into `load_include` as
-// `root_filename`.
+// `vertex_filename`/`fragment_filename` will be used for compilation errors.
+// 
+// About `load_include`: The GLSL files can use `#include "filename.glsl"` to load more files. When
+// using `compile_shader_from_files` such includes are resolved automatically. When using this
+// procedure you have to locate the data for each included file yourself. If you are compiling
+// shaders that contain `#include` directives, then pass a procedure to `load_include`. It will be
+// called when the compiler hits the include. It will be your job to return the data for the
+// included file. The filenames passed into `vertex_filename`/`fragment_filename` will be sent into
+// `load_include` as `root_filename`.
 compile_shader_from_bytes :: proc(
 	vertex_source: []u8,
 	fragment_source: []u8,
 	allocator := context.allocator,
 	debug_info := ODIN_DEBUG,
-	load_include: Compile_Shader_From_Bytes_Load_Include = nil,
 	vertex_filename := "vertex",
 	fragment_filename := "fragment",
+	load_include: Compile_Shader_From_Bytes_Load_Include = nil,
 ) -> (Compiled_Shader, bool) #optional_ok
 
 // Load a shader from a shader compiled using `compile_shader_from_files` or
@@ -2108,8 +2121,10 @@ Render_Backend_Texture :: distinct Handle
 Render_Target_Handle :: distinct Handle
 Font :: distinct int
 DEFAULT_FONT_DATA :: #load("default_fonts/roboto.ttf")
-DEFAULT_VERTEX_SHADER :: #load("default_shaders/default_shader_vertex.glsl")
-DEFAULT_FRAGMENT_SHADER :: #load("default_shaders/default_shader_fragment.glsl")
+DEFAULT_VERTEX_SHADER_FILENAME :: "default_shaders/default_shader_vertex.glsl"
+DEFAULT_VERTEX_SHADER :: #load(DEFAULT_VERTEX_SHADER_FILENAME)
+DEFAULT_FRAGMENT_SHADER_FILENAME :: "default_shaders/default_shader_fragment.glsl"
+DEFAULT_FRAGMENT_SHADER :: #load(DEFAULT_FRAGMENT_SHADER_FILENAME)
 
 // The cursors an operating system provides out of the box. Use with `set_cursor`.
 //
