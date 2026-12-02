@@ -384,6 +384,10 @@ shutdown :: proc() {
 clear :: proc(color: Color) {
 	assert_initialized()
 	draw_current_batch()
+	if s.current_render_target == RENDER_TARGET_NONE {
+		s.frame_draw_count = 0
+		s.frame_vertex_count = 0
+	}
 	s.rb.clear(s.rb_state, s.current_render_target, color)
 }
 
@@ -924,6 +928,10 @@ draw_current_batch :: proc() {
 	}
 
 	if len(s.batch_draw_calls) > 0 {
+		s.frame_draw_count += len(s.batch_draw_calls)
+		for draw_call in s.batch_draw_calls {
+			s.frame_vertex_count += draw_call.vertex_count
+		}
 		_update_font_atlas()
 		s.rb.draw(
 			s.rb_state,
@@ -939,6 +947,47 @@ draw_current_batch :: proc() {
 	s.draw_call_changes = DRAW_CALL_CHANGE_ALL
 	s.vertex_buffer_cpu_used = 0
 	free_all(s.batch_allocator)
+}
+
+// Batch_State describes the draw calls and vertices that wait for the next flush.
+Batch_State :: struct {
+	// draw_count is the number of queued draw calls. A queued current draw call
+	// counts as one.
+	draw_count:   int,
+	// vertex_count is the number of vertices in those draw calls.
+	vertex_count: int,
+}
+
+// Get the draw calls and vertices waiting in the current batch. The values drop
+// to zero after `draw_current_batch`, `present`, or `clear` flushes the batch.
+get_batch_state :: proc() -> Batch_State {
+	draw_count := len(s.batch_draw_calls)
+	vertex_count := 0
+	for draw_call in s.batch_draw_calls {
+		vertex_count += draw_call.vertex_count
+	}
+	if s.current_draw_call.vertex_count > 0 {
+		draw_count += 1
+		vertex_count += s.current_draw_call.vertex_count
+	}
+	return {draw_count = draw_count, vertex_count = vertex_count}
+}
+
+// Get the draw calls and vertices drawn since the last screen `clear`, including
+// the batch that has not flushed yet. A render-target `clear` does not reset them.
+get_frame_batch_state :: proc() -> Batch_State {
+	state := get_batch_state()
+	return {
+		draw_count = s.frame_draw_count + state.draw_count,
+		vertex_count = s.frame_vertex_count + state.vertex_count,
+	}
+}
+
+// Reset the per-frame draw call and vertex totals. The queued batch is left
+// alone, so a later `get_frame_batch_state` counts it again.
+reset_frame_batch_state :: proc() {
+	s.frame_draw_count = 0
+	s.frame_vertex_count = 0
 }
 
 //-------//
@@ -8481,6 +8530,11 @@ State :: struct {
 
 	// The one vertices go into right now. A zeroed one means there is none.
 	current_draw_call: Draw_Call,
+
+	// Draw calls and vertices flushed since the last `clear`. They back
+	// `get_frame_batch_state`.
+	frame_draw_count: int,
+	frame_vertex_count: int,
 
 	// Holds the constant values and textures that the draw calls point at.
 	batch_arena: runtime.Arena,
