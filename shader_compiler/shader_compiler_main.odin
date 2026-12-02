@@ -9,46 +9,13 @@ import "core:strings"
 
 load_include_from_disk :: proc(
 	filename: string,
+	included_from: string,
+	root_filename: string,
+	stage: Shader_Stage,
 	allocator: runtime.Allocator,
 ) -> (data: []u8, ok: bool) {
 	file_data, err := os.read_entire_file_from_path(filename, allocator)
 	return file_data, err == nil
-}
-
-compile_from_files :: proc(
-	vertex_filename: string,
-	fragment_filename: string,
-	options := Compile_Options {},
-	allocator := context.allocator,
-	temp_allocator := context.temp_allocator,
-	error_allocator := context.temp_allocator,
-) -> (Compiled_Shader, Compile_Error, bool) {
-	vertex_source, vertex_err := os.read_entire_file_from_path(vertex_filename, temp_allocator)
-
-	if vertex_err != nil {
-		return nil, { message = "Cannot read the file", file = vertex_filename }, false
-	}
-
-	fragment_source, fragment_err := os.read_entire_file_from_path(
-		fragment_filename,
-		temp_allocator,
-	)
-
-	if fragment_err != nil {
-		return nil, { message = "Cannot read the file", file = fragment_filename }, false
-	}
-
-	return compile(
-		vertex_source,
-		fragment_source,
-		vertex_filename,
-		fragment_filename,
-		load_include_from_disk,
-		options,
-		allocator,
-		temp_allocator,
-		error_allocator,
-	)
 }
 
 main :: proc() {
@@ -103,25 +70,51 @@ main :: proc() {
 	if show_usage {
 		fmt.eprintln(
 			"Usage: shader_compiler vertex.glsl fragment.glsl -out:shader.k2shader [-glsl] " +
-			"[-glsl-es] [-dxbc] [-no-opt] [-debug] [-dump:folder]\n",
+			"[-glsl-es] [-dxbc] [-spirv] [-no-opt] [-debug] [-dump:folder]\n",
 		)
 		fmt.eprintln(
 			"Input shaders should be roughly GLSL version 330, minus the features that Karl2D " +
-			"don't support.\nAll targets (glsl, glsl-es, dxbc) are compiled when none is " +
-			"chosen.",
+			"don't support.\nglsl, glsl-es and dxbc are compiled when no target is chosen.",
 		)
 		os.exit(1)
 	}
 
+	if targets == {} {
+		targets = { .GLSL_330, .GLSL_ES_300, .DXBC }
+	}
+
 	options := Compile_Options {
-		targets = targets,
 		no_optimization = no_optimization,
 		debug_info = debug_info,
 	}
 
-	compiled, error, ok := compile_from_files(
+	vertex_source, vertex_read_err := os.read_entire_file_from_path(
 		vertex_input,
+		context.allocator,
+	)
+
+	if vertex_read_err != nil {
+		fmt.eprintfln("Cannot read %s", vertex_input)
+		os.exit(1)
+	}
+
+	fragment_source, fragment_read_err := os.read_entire_file_from_path(
 		fragment_input,
+		context.allocator,
+	)
+
+	if fragment_read_err != nil {
+		fmt.eprintfln("Cannot read %s", fragment_input)
+		os.exit(1)
+	}
+
+	compiled, error, ok := compile(
+		vertex_source,
+		vertex_input,
+		fragment_source,
+		fragment_input,
+		load_include_from_disk,
+		targets,
 		options,
 		context.allocator,
 		context.temp_allocator,
@@ -150,20 +143,20 @@ main :: proc() {
 	}
 
 	os.make_directory(dump_dir)
-	csi, _ := compiled_shader_info(compiled)
+	si, _ := shader_info_of(compiled)
 
 	for target in Target {
-		if target not_in csi.targets {
+		if target not_in si.targets {
 			continue
 		}
 
 		vertex_err := os.write_entire_file(
 			fmt.tprintf("%s/%s", dump_dir, names[target][0]),
-			csi.code[target].vertex,
+			si.code[target].vertex,
 		)
 		fragment_err := os.write_entire_file(
 			fmt.tprintf("%s/%s", dump_dir, names[target][1]),
-			csi.code[target].fragment,
+			si.code[target].fragment,
 		)
 
 		if vertex_err != nil || fragment_err != nil {

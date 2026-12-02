@@ -1147,6 +1147,20 @@ dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	return result
 }
 
+dxbc_input_semantic :: proc(name: string) -> (semantic_name: string, semantic_index: u32) {
+	end := len(name)
+
+	for end > 0 && name[end - 1] >= '0' && name[end - 1] <= '9' {
+		end -= 1
+	}
+
+	for ch in name[end:] {
+		semantic_index = semantic_index * 10 + u32(ch - '0')
+	}
+
+	return name[:end], semantic_index
+}
+
 Dx_Signature_Element :: struct {
 	name: string,
 	index: u32,
@@ -1399,10 +1413,11 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		for i, i_idx in c.inputs {
 			v := c.vars[i]
 			mask := (u32(1) << c.types[v.type].size) - 1
+			semantic_name, semantic_index := dxbc_input_semantic(v.name)
 
 			append(&inputs, Dx_Signature_Element {
-				name = DXBC_INPUT_SEMANTIC,
-				index = u32(v.location),
+				name = semantic_name,
+				index = semantic_index,
 				component_type = 3,
 				register = u32(i_idx),
 				mask = mask,
