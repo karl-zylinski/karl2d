@@ -52,12 +52,12 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: odin test tests/memory_leak -define:KARL2D_RENDER_BACKEND=nil -define:KARL2D_AUDIO_BACKEND=nil -define:ODIN_TEST_THREADS=1
 
-      # The null platform needs no window, so these tests can run on Linux.
-      - name: headless tests (null platform)
+      # The nil platform needs no window, so these tests can run on Linux.
+      - name: headless tests (nil platform)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          odin test tests/coordinate_system -define:KARL2D_PLATFORM=null -define:KARL2D_RENDER_BACKEND=nil -define:KARL2D_AUDIO_BACKEND=nil -define:ODIN_TEST_THREADS=1
-          odin test tests/memory_leak -define:KARL2D_PLATFORM=null -define:KARL2D_RENDER_BACKEND=nil -define:KARL2D_AUDIO_BACKEND=nil -define:ODIN_TEST_THREADS=1
+          odin test tests/coordinate_system -define:KARL2D_PLATFORM=nil -define:KARL2D_RENDER_BACKEND=nil -define:KARL2D_AUDIO_BACKEND=nil -define:ODIN_TEST_THREADS=1
+          odin test tests/memory_leak -define:KARL2D_PLATFORM=nil -define:KARL2D_RENDER_BACKEND=nil -define:KARL2D_AUDIO_BACKEND=nil -define:ODIN_TEST_THREADS=1
 
       - name: raylib_shaders_texture_waves (gl)
         run: odin check examples/raylib_shaders_texture_waves -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=gl

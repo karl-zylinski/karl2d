@@ -9413,9 +9413,9 @@ s: ^State
 
 CONFIG_PLATFORM_NAME :: #config(KARL2D_PLATFORM, "")
 
-when CONFIG_PLATFORM_NAME == "null" {
-	PLATFORM :: PLATFORM_NULL
-	Platform_State_Type :: Null_State
+when CONFIG_PLATFORM_NAME == "nil" {
+	PLATFORM :: PLATFORM_NIL
+	Platform_State_Type :: Nil_State
 } else when ODIN_OS == .Windows {
 	PLATFORM :: PLATFORM_WINDOWS
 	Platform_State_Type :: Windows_State
