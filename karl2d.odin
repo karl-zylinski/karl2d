@@ -9411,7 +9411,12 @@ BATCH_ARENA_BLOCK_SIZE :: 64*1024
 @(private="file")
 s: ^State
 
-when ODIN_OS == .Windows {
+CONFIG_PLATFORM_NAME :: #config(KARL2D_PLATFORM, "")
+
+when CONFIG_PLATFORM_NAME == "null" {
+	PLATFORM :: PLATFORM_NULL
+	Platform_State_Type :: Null_State
+} else when ODIN_OS == .Windows {
 	PLATFORM :: PLATFORM_WINDOWS
 	Platform_State_Type :: Windows_State
 } else when ODIN_OS == .JS {
