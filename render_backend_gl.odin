@@ -93,7 +93,8 @@ GL_Shader :: struct {
 
 	constant_buffer: u32,
 	texture_bindings: []GL_Texture_Binding, 
-	frag_coord_flip_loc: i32,
+	uses_frag_coord_flip: bool,
+	frag_coord_flip_offset: int,
 	frag_coord_flip: [2]f32,
 }
 
@@ -275,7 +276,12 @@ gl_draw :: proc(s: ^GL_State, vertex_buffer: []u8, draw_calls: []Draw_Call) {
 			gl.UseProgram(gl_shd.program)
 		}
 
-		if gl_shd.frag_coord_flip_loc >= 0 {
+		if .Constants in changed {
+			gl_set_constants(call.constants_data, gl_shd^)
+			gl_shd.frag_coord_flip = {}
+		}
+
+		if gl_shd.uses_frag_coord_flip && gl_shd.constant_buffer != 0 {
 			flip := [2]f32 { -1, f32(s.height) }
 
 			if flip_rt := hm.get(&s.render_targets, call.render_target); flip_rt != nil {
@@ -284,12 +290,14 @@ gl_draw :: proc(s: ^GL_State, vertex_buffer: []u8, draw_calls: []Draw_Call) {
 
 			if flip != gl_shd.frag_coord_flip {
 				gl_shd.frag_coord_flip = flip
-				gl.Uniform2f(gl_shd.frag_coord_flip_loc, flip.x, flip.y)
+				gl.BindBuffer(gl.UNIFORM_BUFFER, gl_shd.constant_buffer)
+				gl.BufferSubData(
+					gl.UNIFORM_BUFFER,
+					gl_shd.frag_coord_flip_offset,
+					size_of(flip),
+					&flip,
+				)
 			}
-		}
-
-		if .Constants in changed {
-			gl_set_constants(call.constants_data, gl_shd^)
 		}
 
 		if .Textures in changed {
@@ -795,13 +803,13 @@ gl_link_shader :: proc(vs_shader: u32, fs_shader: u32, err_buf: []u8, err_msg: ^
 
 gl_load_shader :: proc(
 	s: ^GL_State,
-	csi: sc.Compiled_Shader_Info,
+	si: sc.Shader_Info,
 	inputs: []Shader_Input,
 ) -> (
 	_handle: Shader_Handle,
 	_ok: bool,
 ) {
-	code := csi.code[GL_SHADER_FORMAT]
+	code := si.code[GL_SHADER_FORMAT]
 
 	@static err: [1024]u8
 	err_msg: string
@@ -837,7 +845,8 @@ gl_load_shader :: proc(
 
 	gl_shd := GL_Shader {
 		program = program,
-		frag_coord_flip_loc = gl.GetUniformLocation(program, sc.FRAG_COORD_FLIP_NAME),
+		uses_frag_coord_flip = si.uses_frag_coord_flip,
+		frag_coord_flip_offset = si.frag_coord_flip_offset,
 	}
 
 	gl.BindBuffer(gl.ARRAY_BUFFER, s.vertex_buffer_gpu)
@@ -882,22 +891,23 @@ gl_load_shader :: proc(
 
 	gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 
-	if csi.constants_size > 0 {
-		block_index := gl.GetUniformBlockIndex(program, sc.CONSTANTS_BLOCK_NAME)
+	if si.constants_size > 0 {
+		num_blocks: i32
+		gl.GetProgramiv(program, gl.ACTIVE_UNIFORM_BLOCKS, &num_blocks)
 
-		if block_index != gl.INVALID_INDEX {
-			gl.UniformBlockBinding(program, block_index, 0)
+		if num_blocks > 0 {
+			gl.UniformBlockBinding(program, 0, 0)
 			gl.GenBuffers(1, &gl_shd.constant_buffer)
 			gl.BindBuffer(gl.UNIFORM_BUFFER, gl_shd.constant_buffer)
-			gl.BufferData(gl.UNIFORM_BUFFER, csi.constants_size, nil, gl.DYNAMIC_DRAW)
+			gl.BufferData(gl.UNIFORM_BUFFER, si.constants_size, nil, gl.DYNAMIC_DRAW)
 			gl.BindBuffer(gl.UNIFORM_BUFFER, 0)
 		}
 	}
 
-	gl_shd.texture_bindings = make([]GL_Texture_Binding, csi.num_textures, s.allocator)
+	gl_shd.texture_bindings = make([]GL_Texture_Binding, si.num_textures, s.allocator)
 
 	for &binding, binding_idx in gl_shd.texture_bindings {
-		name := sc.compiled_shader_texture(csi, binding_idx).name
+		name := sc.texture_info_of(si, binding_idx).name
 		binding.loc = gl.GetUniformLocation(program, strings.clone_to_cstring(name, frame_allocator))
 	}
 

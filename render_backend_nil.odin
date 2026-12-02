@@ -135,7 +135,7 @@ rbnil_destroy_render_target :: proc(s: ^RBNil_State, render_target: Render_Targe
 
 rbnil_load_shader :: proc(
 	s: ^RBNil_State,
-	csi: sc.Compiled_Shader_Info,
+	si: sc.Shader_Info,
 	inputs: []Shader_Input,
 ) -> (
 	handle: Shader_Handle,

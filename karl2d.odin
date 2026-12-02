@@ -6759,7 +6759,13 @@ compile_shader_from_files :: proc(
 	allocator := context.allocator,
 	debug_info := ODIN_DEBUG,
 ) -> (Compiled_Shader, bool) #optional_ok {
-	load_include :: proc(filename: string, allocator: runtime.Allocator) -> ([]u8, bool) {
+	load_include :: proc(
+		filename: string,
+		included_from: string,
+		root_filename: string,
+		stage: Shader_Stage,
+		allocator: runtime.Allocator,
+	) -> ([]u8, bool) {
 		return read_entire_file(filename, allocator)
 	}
 
@@ -6793,11 +6799,12 @@ compile_shader_from_files :: proc(
 
 	compiled, error, ok := sc.compile(
 		vertex_source,
-		fragment_source,
 		vertex_name,
+		fragment_source,
 		fragment_name,
 		load_include,
-		{ targets = { s.rb.shader_format }, debug_info = debug_info },
+		{ s.rb.shader_format },
+		{ debug_info = debug_info },
 		allocator,
 		frame_allocator,
 		frame_allocator,
@@ -6810,33 +6817,45 @@ compile_shader_from_files :: proc(
 	return compiled, ok
 }
 
-Compile_Shader_From_Bytes_Find_Include :: #type proc(
+Compile_Shader_From_Bytes_Load_Include :: #type proc(
 	filename: string,
+	included_from: string,
+	root_filename: string,
+	stage: Shader_Stage,
 	allocator: runtime.Allocator,
 ) -> (data: []u8, ok: bool)
 
 // Like `compile_shader_from_files` but takes byte arrays of already loaded shader source. To use
-// a default source file, you can pass `k2.DEFAULT_VERTEX_SHADER` or `k2.DEFAULT_FRAGMENT_SHADER`.
+// one of Karl2Ds default shader source files, pass `k2.DEFAULT_VERTEX_SHADER` or
+// `k2.DEFAULT_FRAGMENT_SHADER`.
 // 
-// The GLSL files can use `#include "filename.glsl"` to load more files. However, the compiler
-// doesn't know where to look when you pass byte arrays instead of filenames. For that reason
-// `load_include` is a procedure that will be called whenever an include needs to be loaded so that
-// you can supply the data for it.
+// The GLSL files can use `#include "filename.glsl"` to load more files. When using
+// `compile_shader_from_files` such includes are resolved automatically. When using this procedure
+// you have to locate the data for each included file yourself. If you are compiling shaders that
+// contain `#include` directives, then pass a procedure to `load_include`. It will be called when
+// the compiler hits the include. It will be your job to return the data for the included file. The
+// filenames passed into `vertex_filename`/`fragment_filename` will be sent into `load_include` as
+// `root_filename`.
 compile_shader_from_bytes :: proc(
 	vertex_source: []u8,
 	fragment_source: []u8,
 	allocator := context.allocator,
 	debug_info := ODIN_DEBUG,
-	load_include: Compile_Shader_From_Bytes_Find_Include = nil,
+	load_include: Compile_Shader_From_Bytes_Load_Include = nil,
+	vertex_filename := "vertex",
+	fragment_filename := "fragment",
 ) -> (Compiled_Shader, bool) #optional_ok {
-	compiled, error, ok := sc.compile_from_bytes(
+	compiled, error, ok := sc.compile(
 		vertex_source,
+		vertex_filename,
 		fragment_source,
-		{ targets = { s.rb.shader_format }, debug_info = debug_info },
+		fragment_filename,
+		load_include,
+		{ s.rb.shader_format },
+		{ debug_info = debug_info },
 		allocator,
 		frame_allocator,
 		frame_allocator,
-		load_include,
 	)
 
 	if !ok {
@@ -6872,14 +6891,14 @@ load_shader :: proc(
 		return {}, false
 	}
 
-	csi, csi_ok := sc.compiled_shader_info(compiled_shader)
+	si, si_ok := sc.shader_info_of(compiled_shader)
 
-	if !csi_ok {
+	if !si_ok {
 		log.error("Failed loading shader: Not a compiled shader, or it comes from another version of the shader compiler.")
 		return {}, false
 	}
 
-	if s.rb.shader_format not_in csi.targets {
+	if s.rb.shader_format not_in si.targets {
 		log.errorf("Failed loading shader: It was not compiled for %v, which the current render backend needs.", s.rb.shader_format)
 		return {}, false
 	}
@@ -6887,8 +6906,8 @@ load_shader :: proc(
 	for f in input_formats {
 		found := false
 
-		for input_idx in 0..<csi.num_inputs {
-			if sc.compiled_shader_input(csi, input_idx).name == f.name {
+		for input_idx in 0..<si.num_inputs {
+			if sc.input_info_of(si, input_idx).name == f.name {
 				found = true
 				break
 			}
@@ -6900,10 +6919,10 @@ load_shader :: proc(
 		}
 	}
 
-	inputs := make([]Shader_Input, csi.num_inputs, s.allocator)
+	inputs := make([]Shader_Input, si.num_inputs, s.allocator)
 
 	for &input, input_idx in inputs {
-		compiled_input := sc.compiled_shader_input(csi, input_idx)
+		compiled_input := sc.input_info_of(si, input_idx)
 		type := Shader_Input_Type(compiled_input.type)
 		format := get_shader_input_format(compiled_input.name, type)
 
@@ -6921,7 +6940,7 @@ load_shader :: proc(
 		}
 	}
 
-	handle, shader_ok := s.rb.load_shader(s.rb_state, csi, inputs)
+	handle, shader_ok := s.rb.load_shader(s.rb_state, si, inputs)
 
 	if !shader_ok {
 		for i in inputs {
@@ -6934,17 +6953,17 @@ load_shader :: proc(
 
 	shd := Shader {
 		handle = handle,
-		constants_data = make([]u8, csi.constants_size, s.allocator),
-		constants = make([]Shader_Constant_Location, csi.num_constants, s.allocator),
+		constants_data = make([]u8, si.constants_size, s.allocator),
+		constants = make([]Shader_Constant_Location, si.num_constants, s.allocator),
 		constant_lookup = make(map[string]Shader_Constant_Location, s.allocator),
 		inputs = inputs,
 		input_overrides = make([]Shader_Input_Value_Override, len(inputs), s.allocator),
-		texture_bindpoints = make([]Texture, csi.num_textures, s.allocator),
+		texture_bindpoints = make([]Texture, si.num_textures, s.allocator),
 		texture_lookup = make(map[string]int, s.allocator),
 	}
 
-	for cidx in 0..<csi.num_constants {
-		constant := sc.compiled_shader_constant(csi, cidx)
+	for cidx in 0..<si.num_constants {
+		constant := sc.constant_info_of(si, cidx)
 
 		loc := Shader_Constant_Location {
 			offset = constant.offset,
@@ -6965,8 +6984,8 @@ load_shader :: proc(
 		}
 	}
 
-	for tbp_idx in 0..<csi.num_textures {
-		name := sc.compiled_shader_texture(csi, tbp_idx).name
+	for tbp_idx in 0..<si.num_textures {
+		name := sc.texture_info_of(si, tbp_idx).name
 		shd.texture_lookup[strings.clone(name, s.allocator)] = tbp_idx
 
 		if name == "tex" {
@@ -7899,6 +7918,8 @@ DEPTH_RANGE_DEFAULT_MAX :: 1
 Shader_Handle :: distinct Handle
 
 Compiled_Shader :: sc.Compiled_Shader
+
+Shader_Stage :: sc.Shader_Stage
 
 SHADER_NONE :: Shader_Handle {}
 

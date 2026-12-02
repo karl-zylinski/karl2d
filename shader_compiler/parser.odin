@@ -3,6 +3,7 @@
 package karl2d_shader_compiler
 
 import "core:fmt"
+import "core:strings"
 
 MAX_TEXTURES :: 16
 
@@ -1908,6 +1909,12 @@ finish_program :: proc(c: ^Compiler) {
 		offset += size
 	}
 
+	if c.uses_frag_coord_flip {
+		offset = (offset + 7) / 8 * 8
+		c.frag_coord_flip_offset = offset
+		offset += 8
+	}
+
 	c.constants_size = (offset + 15) / 16 * 16
 	used_locations: bit_set[0..<32]
 
@@ -1930,6 +1937,51 @@ finish_program :: proc(c: ^Compiler) {
 		}
 
 		used_locations += { int(v.location) }
+	}
+
+	for i, i_idx in c.inputs {
+		v := c.vars[i]
+		semantic_name, semantic_index := dxbc_input_semantic(v.name)
+
+		if len(v.name) - len(semantic_name) > 9 {
+			compile_error(
+				c,
+				v.file,
+				v.line,
+				"The name of the input '%s' ends in too many digits",
+				v.name,
+			)
+			return
+		}
+
+		if len(semantic_name) >= 3 && strings.equal_fold(semantic_name[:3], "sv_") {
+			compile_error(c, v.file, v.line, "Input names can't start with 'SV_'")
+			return
+		}
+
+		for other in c.inputs[:i_idx] {
+			other_name, other_index := dxbc_input_semantic(c.vars[other].name)
+
+			if other_index != semantic_index {
+				continue
+			}
+
+			if !strings.equal_fold(other_name, semantic_name) {
+				continue
+			}
+
+			compile_error(
+				c,
+				v.file,
+				v.line,
+				"The input '%s' is too similar to the input '%s'. Input names must differ by " +
+				"more than letter case, and a name without a trailing number counts as " +
+				"ending in 0",
+				v.name,
+				c.vars[other].name,
+			)
+			return
+		}
 	}
 
 	next_location := 0

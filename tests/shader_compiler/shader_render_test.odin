@@ -87,7 +87,25 @@ check_errors :: proc() {
 		fragment_path := strings.concatenate(
 			{ strings.trim_suffix(f.fullpath, "_vertex.glsl"), "_fragment.glsl" },
 		)
-		_, error, ok := sc.compile_from_files(f.fullpath, fragment_path)
+		vertex_source, vertex_err := os.read_entire_file_from_path(f.fullpath, context.allocator)
+		fragment_source, fragment_err := os.read_entire_file_from_path(
+			fragment_path,
+			context.allocator,
+		)
+
+		if vertex_err != nil || fragment_err != nil {
+			fmt.eprintfln("Cannot read %s", f.name)
+			os.exit(1)
+		}
+
+		_, error, ok := sc.compile(
+			vertex_source,
+			f.fullpath,
+			fragment_source,
+			fragment_path,
+			nil,
+			{ .GLSL_330, .GLSL_ES_300, .DXBC },
+		)
 
 		if ok {
 			fmt.printfln("%-44s WAS ACCEPTED", f.name)
@@ -105,7 +123,13 @@ check_errors :: proc() {
 }
 
 run_on_device :: proc() {
-	load_include :: proc(filename: string, allocator: runtime.Allocator) -> ([]u8, bool) {
+	load_include :: proc(
+		filename: string,
+		included_from: string,
+		root_filename: string,
+		stage: k2.Shader_Stage,
+		allocator: runtime.Allocator,
+	) -> ([]u8, bool) {
 		return k2.read_entire_file(fmt.tprintf("shaders/%s", filename), allocator)
 	}
 

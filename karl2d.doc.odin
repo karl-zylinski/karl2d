@@ -1420,24 +1420,33 @@ compile_shader_from_files :: proc(
 	debug_info := ODIN_DEBUG,
 ) -> (Compiled_Shader, bool) #optional_ok
 
-Compile_Shader_From_Bytes_Find_Include :: #type proc(
+Compile_Shader_From_Bytes_Load_Include :: #type proc(
 	filename: string,
+	included_from: string,
+	root_filename: string,
+	stage: Shader_Stage,
 	allocator: runtime.Allocator,
 ) -> (data: []u8, ok: bool)
 
 // Like `compile_shader_from_files` but takes byte arrays of already loaded shader source. To use
-// a default source file, you can pass `k2.DEFAULT_VERTEX_SHADER` or `k2.DEFAULT_FRAGMENT_SHADER`.
+// one of Karl2Ds default shader source files, pass `k2.DEFAULT_VERTEX_SHADER` or
+// `k2.DEFAULT_FRAGMENT_SHADER`.
 // 
-// The GLSL files can use `#include "filename.glsl"` to load more files. However, the compiler
-// doesn't know where to look when you pass byte arrays instead of filenames. For that reason
-// `load_include` is a procedure that will be called whenever an include needs to be loaded so that
-// you can supply the data for it.
+// The GLSL files can use `#include "filename.glsl"` to load more files. When using
+// `compile_shader_from_files` such includes are resolved automatically. When using this procedure
+// you have to locate the data for each included file yourself. If you are compiling shaders that
+// contain `#include` directives, then pass a procedure to `load_include`. It will be called when
+// the compiler hits the include. It will be your job to return the data for the included file. The
+// filenames passed into `vertex_filename`/`fragment_filename` will be sent into `load_include` as
+// `root_filename`.
 compile_shader_from_bytes :: proc(
 	vertex_source: []u8,
 	fragment_source: []u8,
 	allocator := context.allocator,
 	debug_info := ODIN_DEBUG,
-	load_include: Compile_Shader_From_Bytes_Find_Include = nil,
+	load_include: Compile_Shader_From_Bytes_Load_Include = nil,
+	vertex_filename := "vertex",
+	fragment_filename := "fragment",
 ) -> (Compiled_Shader, bool) #optional_ok
 
 // Load a shader from a shader compiled using `compile_shader_from_files` or
@@ -1949,6 +1958,8 @@ DEPTH_RANGE_DEFAULT_MAX :: 1
 Shader_Handle :: distinct Handle
 
 Compiled_Shader :: sc.Compiled_Shader
+
+Shader_Stage :: sc.Shader_Stage
 
 SHADER_NONE :: Shader_Handle {}
 

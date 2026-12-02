@@ -1,63 +1,11 @@
 #+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 import "base:runtime"
 
 COMPILED_SHADER_MAGIC :: 0x4853324b
-COMPILED_SHADER_VERSION :: 2
-DXBC_INPUT_SEMANTIC :: "ATTR"
-Input_Type :: enum u8 {
-	F32,
-	Vec2,
-	Vec3,
-	Vec4,
-}
-
-Compiled_Input :: struct {
-	name: string,
-	type: Input_Type,
-	location: int,
-}
-
-Compiled_Constant :: struct {
-	name: string,
-	offset: int,
-	size: int,
-	default_value: []u8,
-	rows: int,
-	columns: int,
-	array_len: int,
-	array_stride: int,
-}
-
-Compiled_Texture :: struct {
-	name: string,
-}
-
-Target_Code :: struct {
-	vertex: []u8,
-	fragment: []u8,
-}
-
-Compiled_Shader :: distinct []u8
-
-Compiled_Shader_Info :: struct {
-	bytes: []u8,
-	targets: bit_set[Target],
-	code: [Target]Target_Code,
-	constants_size: int,
-	num_inputs: int,
-	num_constants: int,
-	num_textures: int,
-	vertex_textures: bit_set[0..<32; u32],
-	tables_offset: int,
-}
-
-Compile_Error :: struct {
-	message: string,
-	file: string,
-	line: int,
-}
+COMPILED_SHADER_VERSION :: 3
 
 Const_Scalar :: struct {
 	scalar: Scalar,
@@ -270,7 +218,8 @@ HEADER_SIZE :: 32
 TARGET_ENTRY_SIZE :: 16
 INPUT_ENTRY_SIZE :: 16
 CONSTANT_ENTRY_SIZE :: 40
-TEXTURE_ENTRY_SIZE :: 8
+TEXTURE_ENTRY_SIZE :: 12
+TABLES_OFFSET :: HEADER_SIZE + len(Target) * TARGET_ENTRY_SIZE
 
 serialize_compiled_shader :: proc(
 	c: ^Compiler,
@@ -304,7 +253,7 @@ serialize_compiled_shader :: proc(
 	targets_mask: u32
 
 	for target in Target {
-		if target in c.options.targets {
+		if target in c.targets {
 			targets_mask |= 1 << u32(target)
 		}
 	}
@@ -316,15 +265,8 @@ serialize_compiled_shader :: proc(
 	set_u32(buf[:], 16, u32(len(c.inputs)))
 	set_u32(buf[:], 20, u32(len(c.uniforms)))
 	set_u32(buf[:], 24, u32(len(c.textures)))
-	vertex_textures: u32
-
-	for t, t_idx in c.textures {
-		if .Vertex in c.vars[t].used && t_idx < 32 {
-			vertex_textures |= 1 << u32(t_idx)
-		}
-	}
-
-	set_u32(buf[:], 28, vertex_textures)
+	frag_coord_flip_offset := c.uses_frag_coord_flip ? u32(c.frag_coord_flip_offset) : max(u32)
+	set_u32(buf[:], 28, frag_coord_flip_offset)
 	at := HEADER_SIZE
 
 	for tc in code {
@@ -402,6 +344,7 @@ serialize_compiled_shader :: proc(
 
 	for t in c.textures {
 		put_blob(&buf, at, transmute([]u8)c.vars[t].name)
+		set_u32(buf[:], at + 8, .Vertex in c.vars[t].used ? 1 : 0)
 		at += TEXTURE_ENTRY_SIZE
 	}
 
@@ -421,102 +364,4 @@ get_blob :: proc(bytes: []u8, ref_offset: int) -> (data: []u8, ok: bool) {
 	}
 
 	return bytes[offset:offset + length], true
-}
-
-compiled_shader_info :: proc(compiled: Compiled_Shader) -> (csi: Compiled_Shader_Info, ok: bool) {
-	bytes := ([]u8)(compiled)
-
-	if len(bytes) < HEADER_SIZE + len(Target) * TARGET_ENTRY_SIZE {
-		return
-	}
-
-	if get_u32(bytes, 0) != COMPILED_SHADER_MAGIC {
-		return
-	}
-
-	if get_u32(bytes, 4) != COMPILED_SHADER_VERSION {
-		return
-	}
-
-	csi.bytes = bytes
-	targets_mask := get_u32(bytes, 8)
-	csi.constants_size = int(get_u32(bytes, 12))
-	csi.num_inputs = int(get_u32(bytes, 16))
-	csi.num_constants = int(get_u32(bytes, 20))
-	csi.num_textures = int(get_u32(bytes, 24))
-	csi.vertex_textures = transmute(bit_set[0..<32; u32])get_u32(bytes, 28)
-	at := HEADER_SIZE
-
-	for target in Target {
-		if targets_mask & (1 << u32(target)) != 0 {
-			csi.targets += { target }
-		}
-
-		csi.code[target].vertex = get_blob(bytes, at) or_return
-		csi.code[target].fragment = get_blob(bytes, at + 8) or_return
-		at += TARGET_ENTRY_SIZE
-	}
-
-	csi.tables_offset = at
-	tables_end := at + csi.num_inputs * INPUT_ENTRY_SIZE + csi.num_constants * CONSTANT_ENTRY_SIZE
-	tables_end += csi.num_textures * TEXTURE_ENTRY_SIZE
-
-	if tables_end > len(bytes) {
-		return {}, false
-	}
-
-	for i in 0..<csi.num_inputs {
-		get_blob(bytes, at + i * INPUT_ENTRY_SIZE) or_return
-	}
-
-	at += csi.num_inputs * INPUT_ENTRY_SIZE
-
-	for i in 0..<csi.num_constants {
-		get_blob(bytes, at + i * CONSTANT_ENTRY_SIZE) or_return
-		get_blob(bytes, at + i * CONSTANT_ENTRY_SIZE + 16) or_return
-	}
-
-	at += csi.num_constants * CONSTANT_ENTRY_SIZE
-
-	for i in 0..<csi.num_textures {
-		get_blob(bytes, at + i * TEXTURE_ENTRY_SIZE) or_return
-	}
-
-	return csi, true
-}
-
-compiled_shader_input :: proc(csi: Compiled_Shader_Info, index: int) -> Compiled_Input {
-	at := csi.tables_offset + index * INPUT_ENTRY_SIZE
-	name, _ := get_blob(csi.bytes, at)
-
-	return {
-		name = string(name),
-		type = Input_Type(get_u32(csi.bytes, at + 8)),
-		location = int(get_u32(csi.bytes, at + 12)),
-	}
-}
-
-compiled_shader_constant :: proc(csi: Compiled_Shader_Info, index: int) -> Compiled_Constant {
-	at := csi.tables_offset + csi.num_inputs * INPUT_ENTRY_SIZE + index * CONSTANT_ENTRY_SIZE
-	name, _ := get_blob(csi.bytes, at)
-	default_value, _ := get_blob(csi.bytes, at + 16)
-
-	return {
-		name = string(name),
-		offset = int(get_u32(csi.bytes, at + 8)),
-		size = int(get_u32(csi.bytes, at + 12)),
-		default_value = default_value,
-		rows = int(get_u32(csi.bytes, at + 24)),
-		columns = int(get_u32(csi.bytes, at + 28)),
-		array_len = int(get_u32(csi.bytes, at + 32)),
-		array_stride = int(get_u32(csi.bytes, at + 36)),
-	}
-}
-
-compiled_shader_texture :: proc(csi: Compiled_Shader_Info, index: int) -> Compiled_Texture {
-	at := csi.tables_offset + csi.num_inputs * INPUT_ENTRY_SIZE
-	at += csi.num_constants * CONSTANT_ENTRY_SIZE
-	at += index * TEXTURE_ENTRY_SIZE
-	name, _ := get_blob(csi.bytes, at)
-	return { name = string(name) }
 }

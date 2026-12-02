@@ -127,7 +127,7 @@ Render_Backend_Interface :: struct #all_or_none {
 
 	load_shader: proc(
 		s: ^Render_Backend_State,
-		csi: sc.Compiled_Shader_Info,
+		si: sc.Shader_Info,
 		inputs: []Shader_Input,
 	) -> (
 		handle: Shader_Handle,

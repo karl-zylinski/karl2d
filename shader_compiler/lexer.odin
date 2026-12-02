@@ -1136,9 +1136,19 @@ lex_include :: proc(c: ^Compiler, from_file: int, line: i32, path: string) {
 	}
 
 	full_path := strings.join(parts[:], "/", c.allocator)
+	root_filename := c.files[from_file].root_filename
+	stage := c.files[from_file].stage
 
 	for &f, f_idx in c.files {
 		if f.name != full_path {
+			continue
+		}
+
+		if f.root_filename != root_filename {
+			continue
+		}
+
+		if f.stage != stage {
 			continue
 		}
 
@@ -1162,7 +1172,13 @@ lex_include :: proc(c: ^Compiler, from_file: int, line: i32, path: string) {
 		return
 	}
 
-	data, data_ok := c.load_include(full_path, c.allocator)
+	data, data_ok := c.load_include(
+		full_path,
+		c.files[from_file].name,
+		root_filename,
+		stage,
+		c.allocator,
+	)
 
 	if !data_ok {
 		compile_error(c, u16(from_file), line, "Cannot read included file \"%s\"", full_path)
@@ -1174,7 +1190,16 @@ lex_include :: proc(c: ^Compiler, from_file: int, line: i32, path: string) {
 		return
 	}
 
-	append(&c.files, Source_File { name = full_path, source = data, included = true })
+	append(
+		&c.files,
+		Source_File {
+			name = full_path,
+			source = data,
+			included = true,
+			root_filename = root_filename,
+			stage = stage,
+		},
+	)
 	lex_file(c, len(c.files) - 1)
 }
 

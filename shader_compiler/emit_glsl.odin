@@ -1,4 +1,5 @@
 #+vet explicit-allocators
+#+private package
 package karl2d_shader_compiler
 
 import "core:math"
@@ -658,7 +659,7 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 		glsl_nl(&g)
 	}
 
-	if len(c.uniforms) > 0 {
+	if len(c.uniforms) > 0 || c.uses_frag_coord_flip {
 		glsl_w(&g, "layout(std140) uniform ")
 		glsl_w(&g, CONSTANTS_BLOCK_NAME)
 		glsl_w(&g, " {")
@@ -669,6 +670,11 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 			glsl_w(&g, "\t")
 			glsl_declarator(&g, v.type, v.name)
 			glsl_w(&g, ";")
+			glsl_nl(&g)
+		}
+
+		if c.uses_frag_coord_flip {
+			glsl_w(&g, "	vec2 " + FRAG_COORD_FLIP_NAME + ";")
 			glsl_nl(&g)
 		}
 
@@ -729,8 +735,6 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 		glsl_nl(&g)
 
 		if c.uses_frag_coord_flip {
-			glsl_w(&g, "uniform vec2 " + FRAG_COORD_FLIP_NAME + ";")
-			glsl_nl(&g)
 			glsl_w(&g, "vec4 karl2d_frag_coord;")
 			glsl_nl(&g)
 		}

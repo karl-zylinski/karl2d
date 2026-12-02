@@ -1022,15 +1022,29 @@ d3d11_get_texture_sampler :: proc(s: ^D3D11_State, sampler: Texture_Sampler) -> 
 	return smp
 }
 
+d3d11_input_semantic :: proc(name: string) -> (semantic_name: string, semantic_index: u32) {
+	end := len(name)
+
+	for end > 0 && name[end - 1] >= '0' && name[end - 1] <= '9' {
+		end -= 1
+	}
+
+	for ch in name[end:] {
+		semantic_index = semantic_index * 10 + u32(ch - '0')
+	}
+
+	return name[:end], semantic_index
+}
+
 d3d11_load_shader :: proc(
 	s: ^D3D11_State,
-	csi: sc.Compiled_Shader_Info,
+	si: sc.Shader_Info,
 	inputs: []Shader_Input,
 ) -> (
 	_handle: Shader_Handle,
 	_ok: bool,
 ) {
-	code := csi.code[.DXBC]
+	code := si.code[.DXBC]
 	d3d_shd: D3D11_Shader
 
 	err := s.device->CreateVertexShader(
@@ -1047,9 +1061,11 @@ d3d11_load_shader :: proc(
 	input_layout_desc := make([]d3d11.INPUT_ELEMENT_DESC, len(inputs), frame_allocator)
 
 	for input, idx in inputs {
+		semantic_name, semantic_index := d3d11_input_semantic(input.name)
+
 		input_layout_desc[idx] = {
-			SemanticName = sc.DXBC_INPUT_SEMANTIC,
-			SemanticIndex = u32(input.register),
+			SemanticName = strings.clone_to_cstring(semantic_name, frame_allocator),
+			SemanticIndex = semantic_index,
 			Format = dxgi_format_from_pixel_format(input.format),
 			AlignedByteOffset = idx == 0 ? 0 : d3d11.APPEND_ALIGNED_ELEMENT,
 			InputSlotClass = .VERTEX_DATA,
@@ -1081,9 +1097,9 @@ d3d11_load_shader :: proc(
 		return
 	}
 
-	if csi.constants_size > 0 {
+	if si.constants_size > 0 {
 		constant_buffer_desc := d3d11.BUFFER_DESC{
-			ByteWidth      = u32(csi.constants_size),
+			ByteWidth      = u32(si.constants_size),
 			Usage          = .DYNAMIC,
 			BindFlags      = {.CONSTANT_BUFFER},
 			CPUAccessFlags = {.WRITE},
@@ -1098,8 +1114,13 @@ d3d11_load_shader :: proc(
 		}
 	}
 
-	d3d_shd.num_textures = csi.num_textures
-	d3d_shd.vertex_textures = csi.vertex_textures
+	d3d_shd.num_textures = si.num_textures
+
+	for t_idx in 0..<si.num_textures {
+		if sc.texture_info_of(si, t_idx).used_in_vertex_shader {
+			d3d_shd.vertex_textures += { t_idx }
+		}
+	}
 	h, h_add_err := hm.add(&s.shaders, d3d_shd)
 
 	if h_add_err != nil {
