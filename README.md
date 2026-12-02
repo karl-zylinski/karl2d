@@ -235,7 +235,8 @@ On Linux there are two windowing systems to choose between: `x11` and `wayland`.
 ## How AI programming is used
 
 The core parts of Karl2D were written without any AI support at all:
-- The whole API in karl2d.odin and all the documentation
+- The whole API in karl2d.odin
+- All documentation. AI is not allowed to write any documentation, not even for non-public code
 - The Windows, Linux, Mac and Web platforms
 - The D3D11, gl and webgl renderers
 - The waveout, ALSA, CoreAudio and WebAudio backends and the audio mixer
