@@ -247,6 +247,6 @@ AI aided the creation of some late parts of the library, such as:
 - Wayland client-side decorations
 - Tests
 - Additional platform bindings
-- Android platform and android
+- Android platform and android build tools
 
 ## Have fun!
