@@ -1959,6 +1959,7 @@ Shader_Handle :: distinct Handle
 
 Compiled_Shader :: sc.Compiled_Shader
 
+// .Vertex or .Fragment
 Shader_Stage :: sc.Shader_Stage
 
 SHADER_NONE :: Shader_Handle {}
