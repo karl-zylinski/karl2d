@@ -10,6 +10,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:slice"
 import "core:strings"
+import "core:fmt"
 import "core:reflect"
 import "core:time"
 import "core:sync"
@@ -6765,6 +6766,8 @@ compile_shader_from_files :: proc(
 	allocator := context.allocator,
 	debug_info := ODIN_DEBUG,
 ) -> (Compiled_Shader, bool) #optional_ok {
+	_clear_shader_error()
+
 	load_include :: proc(
 		filename: string,
 		included_from: string,
@@ -6824,6 +6827,7 @@ compile_shader_from_files :: proc(
 
 	if !ok {
 		log.errorf("Failed compiling shader: %s(%d): %s", error.file, error.line, error.message)
+		_set_shader_errorf("%s(%d): %s", error.file, error.line, error.message)
 	}
 
 	return compiled, ok
@@ -6870,6 +6874,8 @@ compile_shader_from_bytes :: proc(
 	fragment_filename := "fragment",
 	load_include: Compile_Shader_From_Bytes_Load_Include = nil,
 ) -> (Compiled_Shader, bool) #optional_ok {
+	_clear_shader_error()
+
 	compiled, error, ok := sc.compile(
 		vertex_source,
 		vertex_filename,
@@ -6885,6 +6891,7 @@ compile_shader_from_bytes :: proc(
 
 	if !ok {
 		log.errorf("Failed compiling shader: %s(%d): %s", error.file, error.line, error.message)
+		_set_shader_errorf("%s(%d): %s", error.file, error.line, error.message)
 	}
 
 	return compiled, ok
@@ -6911,8 +6918,11 @@ load_shader :: proc(
 	compiled_shader: Compiled_Shader,
 	input_formats: []Shader_Input_Format = {},
 ) -> (Shader, bool) #optional_ok {
+	_clear_shader_error()
+
 	if len(compiled_shader) == 0 {
 		log.error("Failed loading shader: The compiled shader is empty.")
+		_set_shader_error("Failed loading shader: The compiled shader is empty.")
 		return {}, false
 	}
 
@@ -6920,11 +6930,18 @@ load_shader :: proc(
 
 	if !si_ok {
 		log.error("Failed loading shader: Not a compiled shader, or it comes from another version of the shader compiler.")
+		_set_shader_error(
+			"Failed loading shader: Not a compiled shader, or it comes from another version of the shader compiler.",
+		)
 		return {}, false
 	}
 
 	if s.rb.shader_format not_in si.targets {
 		log.errorf("Failed loading shader: It was not compiled for %v, which the current render backend needs.", s.rb.shader_format)
+		_set_shader_errorf(
+			"Failed loading shader: It was not compiled for %v, which the current render backend needs.",
+			s.rb.shader_format,
+		)
 		return {}, false
 	}
 
@@ -6940,6 +6957,10 @@ load_shader :: proc(
 
 		if !found {
 			log.errorf("Failed loading shader: Got an input format for '%s', but the shader has no vertex input with that name.", f.name)
+			_set_shader_errorf(
+				"Failed loading shader: Got an input format for '%s', but the shader has no vertex input with that name.",
+				f.name,
+			)
 			return {}, false
 		}
 	}
@@ -7037,6 +7058,45 @@ load_shader :: proc(
 	shd.vertex_size = input_offset
 	shd.vertex_template = make([]u8, input_offset, s.allocator)
 	return shd, true
+}
+
+// Get the compiler or linker log from the most recent failed shader compile or load. Returns an
+// empty string when the last compile and load succeeded.
+get_last_shader_error :: proc() -> string {
+	state := s.rb_state
+	if state == nil || state.last_shader_error_length <= 0 {
+		return ""
+	}
+	length := min(state.last_shader_error_length, len(state.last_shader_error_buffer))
+	return string(state.last_shader_error_buffer[:length])
+}
+
+@(private="file")
+_clear_shader_error :: proc() {
+	if s.rb_state != nil {
+		s.rb_state.last_shader_error_length = 0
+	}
+}
+
+@(private="file")
+_set_shader_error :: proc(message: string) {
+	if s.rb_state != nil {
+		s.rb_state.last_shader_error_length = copy(
+			s.rb_state.last_shader_error_buffer[:],
+			message,
+		)
+	}
+}
+
+@(private="file")
+_set_shader_errorf :: proc(format: string, args: ..any) {
+	if s.rb_state != nil {
+		s.rb_state.last_shader_error_length = len(fmt.bprintf(
+			s.rb_state.last_shader_error_buffer[:],
+			format,
+			..args,
+		))
+	}
 }
 
 Shader_Input_Format :: struct {

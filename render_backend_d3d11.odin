@@ -7,6 +7,7 @@ import d3d11 "vendor:directx/d3d11"
 import dxgi "vendor:directx/dxgi"
 import sc "shader_compiler"
 import "core:strings"
+import "core:fmt"
 import "log"
 import "core:slice"
 import "core:mem"
@@ -1036,6 +1037,15 @@ d3d11_input_semantic :: proc(name: string) -> (semantic_name: string, semantic_i
 	return name[:end], semantic_index
 }
 
+d3d11_store_shader_error :: proc(s: ^D3D11_State, action: string, hr: dxgi.HRESULT) {
+	s.last_shader_error_length = len(fmt.bprintf(
+		s.last_shader_error_buffer[:],
+		"%s failed with HRESULT 0x%0x",
+		action,
+		u32(hr),
+	))
+}
+
 d3d11_load_shader :: proc(
 	s: ^D3D11_State,
 	si: sc.Shader_Info,
@@ -1055,6 +1065,7 @@ d3d11_load_shader :: proc(
 	)
 
 	if !d3d11_check(s, err) {
+		d3d11_store_shader_error(s, "CreateVertexShader", err)
 		return
 	}
 
@@ -1081,6 +1092,7 @@ d3d11_load_shader :: proc(
 	)
 
 	if !d3d11_check(s, err) {
+		d3d11_store_shader_error(s, "CreateInputLayout", err)
 		d3d11_release_shader(d3d_shd)
 		return
 	}
@@ -1093,6 +1105,7 @@ d3d11_load_shader :: proc(
 	)
 
 	if !d3d11_check(s, err) {
+		d3d11_store_shader_error(s, "CreatePixelShader", err)
 		d3d11_release_shader(d3d_shd)
 		return
 	}
@@ -1109,6 +1122,7 @@ d3d11_load_shader :: proc(
 
 		if !d3d11_check(s, err) {
 			log.error("Failed creating constant buffer.")
+			d3d11_store_shader_error(s, "CreateBuffer", err)
 			d3d11_release_shader(d3d_shd)
 			return
 		}

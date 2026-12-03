@@ -57,7 +57,10 @@ Draw_Call :: struct {
 	changed: bit_set[Draw_Call_Change],
 }
 
-Render_Backend_State :: struct {}
+Render_Backend_State :: struct {
+	last_shader_error_buffer: [4096]u8,
+	last_shader_error_length: int,
+}
 
 Render_Backend_Interface :: struct #all_or_none {
 	state_type: typeid,
