@@ -817,6 +817,7 @@ gl_load_shader :: proc(
 
 	if !vs_shader_ok  {
 		log.errorf("Vertex shader failed to compile: %s", err_msg)
+		s.last_shader_error_length = copy(s.last_shader_error_buffer[:], err_msg)
 		return
 	}
 	
@@ -824,6 +825,7 @@ gl_load_shader :: proc(
 
 	if !fs_shader_ok {
 		log.errorf("Fragment shader failed to compile: %s", err_msg)
+		s.last_shader_error_length = copy(s.last_shader_error_buffer[:], err_msg)
 		gl.DeleteShader(vs_shader)
 		return
 	}
@@ -834,6 +836,7 @@ gl_load_shader :: proc(
 
 	if !program_ok {
 		log.errorf("Shader failed to link: %s", err_msg)
+		s.last_shader_error_length = copy(s.last_shader_error_buffer[:], err_msg)
 		return
 	}
 

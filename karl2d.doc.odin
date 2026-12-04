@@ -1484,6 +1484,10 @@ load_shader :: proc(
 	input_formats: []Shader_Input_Format = {},
 ) -> (Shader, bool) #optional_ok
 
+// Get the compiler or linker log from the most recent failed shader compile or load. Returns an
+// empty string when the last compile and load succeeded.
+get_last_shader_error :: proc() -> string
+
 Shader_Input_Format :: struct {
 	name: string,
 	format: Pixel_Format,
