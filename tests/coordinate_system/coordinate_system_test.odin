@@ -310,10 +310,10 @@ draw_line_spans_its_screen_endpoints :: proc(t: ^testing.T) {
 		flip_y = flip
 
 		got := draw_and_measure(proc() {
-			k2.draw_line(screen_pos(10, 20), screen_pos(120, 90), 3, k2.WHITE)
+			k2.draw_line(screen_box_pos(10, 20, 1), screen_box_pos(120, 90, 1), 3, k2.WHITE)
 		})
 
-		expect_bounds(t, got, 6, 9.20, 18.72, 120.80, 91.26)
+		expect_bounds(t, got, 6, 8.43, 18.42, 122.57, 92.56)
 	}
 }
 

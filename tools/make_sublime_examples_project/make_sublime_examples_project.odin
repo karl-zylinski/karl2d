@@ -65,8 +65,7 @@ main :: proc() {
 	folders_builder := strings.builder_make()
 
 	for f in folders {
-		entry := fmt.tprintf(`		{{ "path": "%s" }},
-`, f)
+		entry := fmt.tprintfln(`		{{ "path": "%s" }},`, f)
 		strings.write_string(&folders_builder, entry)
 	}
 
@@ -145,7 +144,8 @@ main :: proc() {
 	write_build_variant(
 		&variants_builder,
 		"api_doc_builder",
-		"tools/api_doc_builder",		true,
+		"tools/api_doc_builder",
+		true,
 	)
 
 	write_build_variant(
@@ -157,9 +157,16 @@ main :: proc() {
 
 	write_build_variant(
 		&variants_builder,
-		"make_sublime_project",
-		"tools/make_sublime_project",
+		"make_sublime_examples_project",
+		"tools/make_sublime_examples_project",
 		true,
+	)
+
+	write_build_variant(
+		&variants_builder,
+		"scrap",
+		"scrap",
+		false,
 	)
 
 	project_str := fmt.tprintf(

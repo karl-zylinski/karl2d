@@ -448,6 +448,10 @@ draw_circle_outline :: proc(
 // Draws a line from `start` to `end` of a certain thickness.
 draw_line :: proc(start: Vec2, end: Vec2, thickness: f32, color: Color)
 
+// Draws a series of lines that connects the supplied points. Pass `closed = true` in order to
+// make the last point return to the first one.
+draw_line_strip :: proc(points: []Vec2, thickness: f32, color: Color, closed := false)
+
 // Draws a triangle using three vertices. The order of the vertices does not matter: Clockwise and
 // counter-clockwise triangles will give the same result.
 draw_triangle :: proc(vertices: [3]Vec2, c: Color)
@@ -2502,6 +2506,12 @@ State :: struct {
 	font_cache: fc.Cache,
 	font_atlas_texture: Texture,
 	shape_drawing_texture: Texture,
+
+	// Calculated when `set_camera` runs, from the _LINE_NUDGE constant. This is a tiny offset
+	// added when lines are drawn. It makes lines end up at the intended position in a pixel
+	// perfect game. Otherwise lines may be one pixel off. This is because lines are centered around
+	// the mid-point of pixels and it may not be clear which pixel that should actually cover.
+	line_nudge: Vec2,
 
 	// These `current_` are set when procs like `set_shader` etc run. When you draw more stuff, then
 	// they are compared against what `current_draw_call` says. If there is a difference, then a new
