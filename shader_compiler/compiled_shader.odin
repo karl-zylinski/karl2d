@@ -329,14 +329,6 @@ serialize_compiled_shader :: proc(
 				set_u32(buf[:], at + 20, u32(size))
 			} else {
 				resize(&buf, default_offset)
-				compile_error(
-					pg,
-					v.file,
-					v.line,
-					"The default value of '%s' is too complex. Only numbers, vectors, " +
-					"matrices and arrays of those are supported",
-					v.name,
-				)
 			}
 		}
 

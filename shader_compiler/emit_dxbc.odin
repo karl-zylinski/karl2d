@@ -854,7 +854,7 @@ dx_stmts :: proc(g: ^Dx, first: Stmt_Index) {
 	s := first
 	first_local := len(g.locals)
 
-	stmts: for s != 0 && !pg.failed {
+	stmts: for s != 0 {
 		st := pg.stmts[s]
 		mark := g.top
 
@@ -1375,10 +1375,6 @@ emit_dxbc :: proc(pg: ^Program, stage: Stage, options: Compile_Options) -> []u8 
 	append(&g.frames, Dx_Frame {})
 	dx_stmts(g, pg.stmts[main.body].first)
 	dx_epilogue(g)
-
-	if pg.failed {
-		return nil
-	}
 
 	if !options.debug_info && !options.no_optimization {
 		dx_optimize(g)

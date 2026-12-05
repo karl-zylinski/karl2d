@@ -3,7 +3,6 @@
 package karl2d_shader_compiler
 
 import "base:runtime"
-import "core:fmt"
 
 Stage :: enum u8 {
 	Shared,
@@ -163,7 +162,6 @@ Func :: struct {
 	fragment_only_line: i32,
 	fragment_only_what: string,
 	used: bit_set[Stage],
-	visiting: bit_set[Stage],
 	file: u16,
 	line: i32,
 }
@@ -181,7 +179,6 @@ Decl :: struct {
 
 Program :: struct {
 	allocator: runtime.Allocator,
-	error_allocator: runtime.Allocator,
 	files: []Source_File,
 	types: [dynamic]Type,
 	exprs: [dynamic]Expr,
@@ -199,32 +196,11 @@ Program :: struct {
 	stage_links: [dynamic]Stage_Link,
 	frag_output: Var_Index,
 	constants_size: int,
-	failed: bool,
-	error: Compile_Error,
 }
 
 Stage_Link :: struct {
 	vertex_var: Var_Index,
 	fragment_var: Var_Index,
-}
-
-compile_error :: proc(pg: ^Program,file: u16, line: i32, format: string, args: ..any) {
-	if pg.failed {
-		return
-	}
-
-	pg.failed = true
-	name := ""
-
-	if int(file) < len(pg.files) {
-		name = pg.files[file].name
-	}
-
-	pg.error = {
-		message = fmt.aprintf(format, ..args, allocator = pg.error_allocator),
-		file = fmt.aprint(name, allocator = pg.error_allocator),
-		line = int(line),
-	}
 }
 
 _compile :: proc(
@@ -273,11 +249,32 @@ _compile :: proc(
 		return nil, fragment_lex_error, false
 	}
 
+	vertex_ast, vertex_parse_error, vertex_parse_ok := parse(
+		vertex_tokens,
+		files[:],
+		temp_allocator,
+		error_allocator,
+	)
+
+	if !vertex_parse_ok {
+		return nil, vertex_parse_error, false
+	}
+
+	fragment_ast, fragment_parse_error, fragment_parse_ok := parse(
+		fragment_tokens,
+		files[:],
+		temp_allocator,
+		error_allocator,
+	)
+
+	if !fragment_parse_ok {
+		return nil, fragment_parse_error, false
+	}
+
 	token_count := len(vertex_tokens) + len(fragment_tokens)
 
 	pg := Program {
 		allocator = temp_allocator,
-		error_allocator = error_allocator,
 		files = files[:],
 		types = make([dynamic]Type, 0, 64, temp_allocator),
 		exprs = make([dynamic]Expr, 1, token_count * 3 / 4 + 64, temp_allocator),
@@ -292,35 +289,24 @@ _compile :: proc(
 		stage_links = make([dynamic]Stage_Link, 0, 16, temp_allocator),
 	}
 
+	append(&pg.types, Type {})
+
 	for t in BUILTIN_TYPES {
 		append(&pg.types, t)
 	}
 
-	vertex_parse_error, vertex_parse_ok := parse_stage(&pg, vertex_tokens, .Vertex)
+	check_error, check_ok := check(&pg, &vertex_ast, &fragment_ast, error_allocator)
 
-	if !vertex_parse_ok {
-		return nil, vertex_parse_error, false
-	}
-
-	fragment_parse_error, fragment_parse_ok := parse_stage(&pg, fragment_tokens, .Fragment)
-
-	if !fragment_parse_ok {
-		return nil, fragment_parse_error, false
+	if !check_ok {
+		return nil, check_error, false
 	}
 
 	if !options.no_optimization {
 		optimize_program(&pg)
 	}
 
-	if pg.failed {
-		return nil, pg.error, false
-	}
-
-	finish_program(&pg)
-
-	if pg.failed {
-		return nil, pg.error, false
-	}
+	mark_used_func(&pg, pg.main_funcs[.Vertex], .Vertex)
+	mark_used_func(&pg, pg.main_funcs[.Fragment], .Fragment)
 
 	code: [Target]Target_Code
 
@@ -344,17 +330,63 @@ _compile :: proc(
 		}
 	}
 
-	if pg.failed {
-		return nil, pg.error, false
-	}
-
 	bytes := serialize_compiled_shader(&pg, code, targets, allocator)
+	return Compiled_Shader(bytes), {}, true
+}
 
-	if pg.failed {
-		return nil, pg.error, false
+mark_used_expr :: proc(pg: ^Program, e: Expr_Index, stage: Stage) {
+	if e == 0 {
+		return
 	}
 
-	return Compiled_Shader(bytes), {}, true
+	ex := pg.exprs[e]
+
+	if ex.kind == .Var {
+		pg.vars[ex.var].used += { stage }
+		v := pg.vars[ex.var]
+
+		if v.kind == .Global && v.init != 0 && stage not_in v.used_init {
+			pg.vars[ex.var].used_init += { stage }
+			mark_used_expr(pg, v.init, stage)
+		}
+
+		return
+	}
+
+	if ex.kind == .Call {
+		mark_used_func(pg, ex.func, stage)
+	}
+
+	mark_used_expr(pg, ex.a, stage)
+	mark_used_expr(pg, ex.b, stage)
+	mark_used_expr(pg, ex.c, stage)
+
+	for i in 0..<ex.args_count {
+		mark_used_expr(pg, pg.expr_args[ex.args_start + i], stage)
+	}
+}
+
+mark_used_stmt :: proc(pg: ^Program, first: Stmt_Index, stage: Stage) {
+	s := first
+
+	for s != 0 {
+		st := pg.stmts[s]
+		mark_used_expr(pg, st.expr, stage)
+		mark_used_expr(pg, st.post, stage)
+		mark_used_stmt(pg, st.first, stage)
+		mark_used_stmt(pg, st.body, stage)
+		mark_used_stmt(pg, st.else_body, stage)
+		s = st.next
+	}
+}
+
+mark_used_func :: proc(pg: ^Program, fi: Func_Index, stage: Stage) {
+	if stage in pg.funcs[fi].used {
+		return
+	}
+
+	pg.funcs[fi].used += { stage }
+	mark_used_stmt(pg, pg.funcs[fi].body, stage)
 }
 
 _shader_info_of :: proc(compiled: Compiled_Shader) -> (si: Shader_Info, ok: bool) {

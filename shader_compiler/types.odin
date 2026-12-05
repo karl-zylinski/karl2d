@@ -66,7 +66,6 @@ T_SAMPLER_2D :: Type_Index(21)
 T_FIRST_USER :: Type_Index(22)
 
 BUILTIN_TYPES :: []Type {
-	{},
 	{ kind = .Void, name = "void" },
 	{ kind = .Scalar, scalar = .Bool, size = 1, name = "bool" },
 	{ kind = .Scalar, scalar = .Int, size = 1, name = "int" },

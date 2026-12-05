@@ -61,11 +61,6 @@ spv_lvalue :: proc(g: ^Spv, e: Expr_Index) -> Spv_Lvalue {
 		base := spv_lvalue(g, ex.a)
 		index := spv_expr(g, ex.b)
 
-		if base.swizzle_count > 0 {
-			compile_error(pg, ex.file, ex.line, "Indexing a swizzle is not supported")
-			return base
-		}
-
 		elem_type := base.bool_as_uint ? spv_uniform_type(g, ex.type) : ex.type
 		ptr_type := spv_ptr_type(g, spv_type(g, elem_type), base.storage)
 
@@ -102,8 +97,7 @@ spv_lvalue :: proc(g: ^Spv, e: Expr_Index) -> Spv_Lvalue {
 		return result
 	}
 
-	compile_error(pg, ex.file, ex.line, "This expression cannot be written to")
-	return {}
+	unreachable()
 }
 
 spv_swizzle :: proc(g: ^Spv, value: u32, scalar: Scalar, count: int, swizzle: [4]u8) -> u32 {
@@ -556,11 +550,7 @@ spv_construct_expr :: proc(g: ^Spv, ex: Expr) -> u32 {
 spv_sampler_ptr :: proc(g: ^Spv, e: Expr_Index) -> u32 {
 	ex := g.pg.exprs[e]
 
-	if ex.kind != .Var {
-		compile_error(g.pg, ex.file, ex.line, "A sampler2D must be passed by its name")
-		return 0
-	}
-
+	assert(ex.kind == .Var)
 	return g.var_ids[ex.var]
 }
 

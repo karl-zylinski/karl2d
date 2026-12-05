@@ -377,14 +377,6 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 		limit := base_type.kind == .Array ? int(base_type.len) : int(base_type.size)
 
 		if index.ival < 0 || int(index.ival) >= limit {
-			compile_error(
-				pg,
-				ex.file,
-				ex.line,
-				"Index %d is out of range, the size is %d",
-				index.ival,
-				limit,
-			)
 			return e
 		}
 
