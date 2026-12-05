@@ -1286,6 +1286,10 @@ check_name :: proc(ch: ^Checker, tok: Token) -> Operand {
 		line = tok.line,
 	})
 
+	if var.kind == .Builtin || (var.kind == .Global && var.init != 0) {
+		record_ref(ch, { .Var, i32(v) }, tok.file, tok.line)
+	}
+
 	mode := Operand_Mode.Value
 
 	if var.is_const {
@@ -1721,6 +1725,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		}
 
 		args_start, args_count := store_args(pg, args[:count])
+		record_ref(ch, { .Func, i32(match) }, tok.file, tok.line)
 
 		call := new_expr(pg, Expr {
 			kind = .Call,

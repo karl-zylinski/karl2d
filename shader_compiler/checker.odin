@@ -18,6 +18,8 @@ Checker :: struct {
 	cur_func: Func_Index,
 	loop_depth: int,
 	switch_depth: int,
+	owner: Ref_Node,
+	refs: [dynamic]Ref,
 	reached_funcs: []bit_set[Stage],
 	visiting_funcs: []bit_set[Stage],
 	reached_inits: []bit_set[Stage],
@@ -35,6 +37,24 @@ Symbol :: struct {
 	kind: Symbol_Kind,
 	name: string,
 	index: i32,
+}
+
+Ref_Kind :: enum u8 {
+	None,
+	Func,
+	Var,
+}
+
+Ref_Node :: struct {
+	kind: Ref_Kind,
+	index: i32,
+}
+
+Ref :: struct {
+	from: Ref_Node,
+	to: Ref_Node,
+	file: u16,
+	line: i32,
 }
 
 Qualifiers :: struct {
@@ -57,6 +77,7 @@ check :: proc(
 		pg = pg,
 		error_allocator = error_allocator,
 		symbols = make([dynamic]Symbol, 0, 128, pg.allocator),
+		refs = make([dynamic]Ref, 0, 64, pg.allocator),
 		scope_marks = make([dynamic]int, 0, 32, pg.allocator),
 	}
 
@@ -126,6 +147,14 @@ push_scope :: proc(ch: ^Checker) {
 
 pop_scope :: proc(ch: ^Checker) {
 	resize(&ch.symbols, pop(&ch.scope_marks))
+}
+
+record_ref :: proc(ch: ^Checker, to: Ref_Node, file: u16, line: i32) {
+	if ch.owner.kind == .None {
+		return
+	}
+
+	append(&ch.refs, Ref { from = ch.owner, to = to, file = file, line = line })
 }
 
 lookup_symbol :: proc(ch: ^Checker, name: string) -> (Symbol, bool) {
@@ -579,9 +608,12 @@ check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 
 	type, unsized := check_array_suffix(ch, base_type, v.suffix)
 	init: Operand
+	refs_start := len(ch.refs)
 
 	if v.init != 0 {
+		ch.owner = { .Var, 0 }
 		init = check_expr(ch, v.init)
+		ch.owner = {}
 	}
 
 	if ch.failed {
@@ -598,6 +630,16 @@ check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 	}
 
 	declare_global(ch, q, type, v.name, init)
+
+	if ch.failed {
+		return
+	}
+
+	declared := ch.symbols[len(ch.symbols) - 1]
+
+	for &r in ch.refs[refs_start:] {
+		r.from.index = declared.index
+	}
 }
 
 declare_global :: proc(
@@ -1074,7 +1116,9 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 	pg.funcs[func_idx].file = name.file
 	pg.funcs[func_idx].line = name.line
 	ch.cur_func = func_idx
+	ch.owner = { .Func, i32(func_idx) }
 	body := check_block(ch, f.body, false)
+	ch.owner = {}
 	ch.cur_func = 0
 	pg.funcs[func_idx].body = body
 	pop_scope(ch)
@@ -1522,62 +1566,49 @@ mark_fragment_only :: proc(ch: ^Checker, tok: Token) {
 	f.fragment_only_what = tok.text
 }
 
-check_reachable_expr :: proc(ch: ^Checker, e: Expr_Index, stage: Stage) {
-	pg := ch.pg
-
-	if e == 0 {
-		return
-	}
-
-	ex := pg.exprs[e]
-
-	if ex.kind == .Var {
-		v := pg.vars[ex.var]
-
-		if v.kind == .Builtin {
-			vertex_only := v.builtin == .Position ||
-			               v.builtin == .Vertex_ID ||
-			               v.builtin == .Instance_ID
-
-			if vertex_only != (stage == .Vertex) {
-				check_error(ch, ex.file, ex.line, "'%s' cannot be used in this stage", v.name)
-			}
+check_reachable_refs :: proc(ch: ^Checker, from: Ref_Node, stage: Stage) {
+	for r in ch.refs {
+		if ch.failed {
+			return
 		}
 
-		if v.kind == .Global && v.init != 0 && stage not_in ch.reached_inits[ex.var] {
-			ch.reached_inits[ex.var] += { stage }
-			check_reachable_expr(ch, v.init, stage)
+		if r.from != from {
+			continue
 		}
 
-		return
-	}
+		switch r.to.kind {
+		case .None:
 
-	if ex.kind == .Call {
-		check_reachable_func(ch, ex.func, stage, ex.file, ex.line)
-	}
+		case .Func:
+			check_reachable_func(ch, Func_Index(r.to.index), stage, r.file, r.line)
 
-	check_reachable_expr(ch, ex.a, stage)
-	check_reachable_expr(ch, ex.b, stage)
-	check_reachable_expr(ch, ex.c, stage)
-
-	for i in 0..<ex.args_count {
-		check_reachable_expr(ch, pg.expr_args[ex.args_start + i], stage)
+		case .Var:
+			check_reachable_var(ch, Var_Index(r.to.index), stage, r.file, r.line)
+		}
 	}
 }
 
-check_reachable_stmt :: proc(ch: ^Checker, first: Stmt_Index, stage: Stage) {
-	pg := ch.pg
-	s := first
+check_reachable_var :: proc(ch: ^Checker, vi: Var_Index, stage: Stage, file: u16, line: i32) {
+	v := ch.pg.vars[vi]
 
-	for s != 0 && !ch.failed {
-		st := pg.stmts[s]
-		check_reachable_expr(ch, st.expr, stage)
-		check_reachable_expr(ch, st.post, stage)
-		check_reachable_stmt(ch, st.first, stage)
-		check_reachable_stmt(ch, st.body, stage)
-		check_reachable_stmt(ch, st.else_body, stage)
-		s = st.next
+	if v.kind == .Builtin {
+		vertex_only := v.builtin == .Position ||
+		               v.builtin == .Vertex_ID ||
+		               v.builtin == .Instance_ID
+
+		if vertex_only != (stage == .Vertex) {
+			check_error(ch, file, line, "'%s' cannot be used in this stage", v.name)
+		}
+
+		return
 	}
+
+	if stage in ch.reached_inits[vi] {
+		return
+	}
+
+	ch.reached_inits[vi] += { stage }
+	check_reachable_refs(ch, { .Var, i32(vi) }, stage)
 }
 
 check_reachable_func :: proc(ch: ^Checker, fi: Func_Index, stage: Stage, file: u16, line: i32) {
@@ -1619,7 +1650,7 @@ check_reachable_func :: proc(ch: ^Checker, fi: Func_Index, stage: Stage, file: u
 
 	ch.reached_funcs[fi] += { stage }
 	ch.visiting_funcs[fi] += { stage }
-	check_reachable_stmt(ch, f.body, stage)
+	check_reachable_refs(ch, { .Func, i32(fi) }, stage)
 	ch.visiting_funcs[fi] -= { stage }
 }
 
