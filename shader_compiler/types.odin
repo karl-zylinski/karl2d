@@ -185,6 +185,32 @@ type_component_count :: proc(pg: ^Program, t: Type_Index) -> int {
 	return 0
 }
 
+type_register_count :: proc(pg: ^Program, t: Type_Index) -> int {
+	ty := pg.types[t]
+
+	#partial switch ty.kind {
+	case .Scalar, .Vector:
+		return 1
+
+	case .Matrix:
+		return int(ty.size)
+
+	case .Array:
+		return int(ty.len) * type_register_count(pg, ty.elem)
+
+	case .Struct:
+		count := 0
+
+		for f in ty.fields {
+			count += type_register_count(pg, f.type)
+		}
+
+		return count
+	}
+
+	return 0
+}
+
 type_array_stride :: proc(pg: ^Program, array: Type_Index) -> int {
 	elem_size, elem_align := type_std140_layout(pg, pg.types[array].elem)
 	elem_align = max(elem_align, 16)

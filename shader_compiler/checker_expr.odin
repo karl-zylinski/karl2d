@@ -1025,6 +1025,21 @@ check_index :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		return {}
 	}
 
+	root := pg.exprs[expr_root(pg, e)]
+
+	if idx_expr.kind != .Literal &&
+	   ch.stage == .Fragment &&
+	   root.kind == .Var &&
+	   pg.vars[root.var].kind == .Output {
+		check_error(
+			ch,
+			tok.file,
+			tok.line,
+			"The fragment output can only be indexed with a constant",
+		)
+		return {}
+	}
+
 	if idx_expr.kind != .Literal && base.kind != .Vector {
 		mark_dynamic_index(pg, e)
 	}
@@ -1824,6 +1839,10 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		pg.uses_frag_coord_flip = true
 	}
 
+	if folded, folded_ok := fold_builtin(pg, builtin, args[:count], result, tok); folded_ok {
+		return { folded, .Constant }
+	}
+
 	args_start, args_count := store_args(pg, args[:count])
 
 	builtin_call := new_expr(pg, Expr {
@@ -1845,6 +1864,77 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	}
 
 	return { builtin_call, mode }
+}
+
+fold_builtin :: proc(
+	pg: ^Program,
+	b: Builtin,
+	args: []Expr_Index,
+	type: Type_Index,
+	tok: Token,
+) -> (Expr_Index, bool) {
+	if pg.types[type].kind != .Scalar {
+		return 0, false
+	}
+
+	for a in args {
+		if pg.exprs[a].kind != .Literal || pg.exprs[a].type != type {
+			return 0, false
+		}
+	}
+
+	scalar := pg.types[type].scalar
+
+	if scalar == .Float {
+		x := f32(pg.exprs[args[0]].fval)
+		r: f32
+
+		#partial switch b {
+		case .Abs: r = abs(x)
+		case .Sign: r = x > 0 ? 1 : (x < 0 ? -1 : 0)
+		case .Min: r = min(x, f32(pg.exprs[args[1]].fval))
+		case .Max: r = max(x, f32(pg.exprs[args[1]].fval))
+		case .Clamp:
+			r = min(max(x, f32(pg.exprs[args[1]].fval)), f32(pg.exprs[args[2]].fval))
+		case: return 0, false
+		}
+
+		return new_literal(pg, type, 0, f64(r), tok.file, tok.line), true
+	}
+
+	if scalar == .Int {
+		x := i32(pg.exprs[args[0]].ival)
+		r: i32
+
+		#partial switch b {
+		case .Abs: r = x < 0 ? -x : x
+		case .Sign: r = x > 0 ? 1 : (x < 0 ? -1 : 0)
+		case .Min: r = min(x, i32(pg.exprs[args[1]].ival))
+		case .Max: r = max(x, i32(pg.exprs[args[1]].ival))
+		case .Clamp:
+			r = min(max(x, i32(pg.exprs[args[1]].ival)), i32(pg.exprs[args[2]].ival))
+		case: return 0, false
+		}
+
+		return new_literal(pg, type, i64(r), 0, tok.file, tok.line), true
+	}
+
+	if scalar == .Uint {
+		x := u32(pg.exprs[args[0]].ival)
+		r: u32
+
+		#partial switch b {
+		case .Min: r = min(x, u32(pg.exprs[args[1]].ival))
+		case .Max: r = max(x, u32(pg.exprs[args[1]].ival))
+		case .Clamp:
+			r = min(max(x, u32(pg.exprs[args[1]].ival)), u32(pg.exprs[args[2]].ival))
+		case: return 0, false
+		}
+
+		return new_literal(pg, type, i64(r), 0, tok.file, tok.line), true
+	}
+
+	return 0, false
 }
 
 check_const_int :: proc(ch: ^Checker, e: Ast_Expr_Index, what: string) -> int {

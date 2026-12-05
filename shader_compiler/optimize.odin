@@ -353,8 +353,17 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 
 	if ex.kind == .Index {
 		ex.b = opt_expr(pg, ex.b)
-		pg.exprs[e].b = ex.b
 		index := pg.exprs[ex.b]
+		base_type := pg.types[pg.exprs[ex.a].type]
+		limit := base_type.kind == .Array ? int(base_type.len) : int(base_type.size)
+
+		if index.kind == .Literal && (index.ival < 0 || int(index.ival) >= limit) {
+			clamped := i64(clamp(int(index.ival), 0, limit - 1))
+			ex.b = new_literal(pg, index.type, clamped, 0, index.file, index.line)
+			index = pg.exprs[ex.b]
+		}
+
+		pg.exprs[e].b = ex.b
 		root := pg.exprs[expr_root(pg, ex.a)]
 		const_root := root.kind == .Var && opt_var_is_const(pg, root.var)
 
@@ -362,7 +371,8 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 			if const_root {
 				pg.vars[root.var].keep_decl = true
 			} else {
-				pg.exprs[e].a = opt_expr(pg, ex.a)
+				a := opt_expr(pg, ex.a)
+				pg.exprs[e].a = a
 			}
 
 			if pg.types[pg.exprs[ex.a].type].kind != .Vector {
@@ -373,12 +383,6 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 		}
 
 		base := pg.exprs[ex.a]
-		base_type := pg.types[base.type]
-		limit := base_type.kind == .Array ? int(base_type.len) : int(base_type.size)
-
-		if index.ival < 0 || int(index.ival) >= limit {
-			return e
-		}
 
 		if base.kind == .Var && const_root {
 			init := pg.exprs[pg.vars[base.var].init]

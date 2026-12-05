@@ -4,9 +4,12 @@ package karl2d_shader_compiler
 
 import "base:runtime"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 
 MAX_TEXTURES :: 16
+MAX_VAR_REGISTERS :: 4096
+MAX_CONSTANTS_SIZE :: 65536
 
 Checker :: struct {
 	pg: ^Program,
@@ -16,6 +19,7 @@ Checker :: struct {
 	symbols: [dynamic]Symbol,
 	scope_marks: [dynamic]int,
 	cur_func: Func_Index,
+	found_return: bool,
 	loop_depth: int,
 	switch_depth: int,
 	owner: Ref_Node,
@@ -197,6 +201,20 @@ declare_var :: proc(ch: ^Checker, v: Var) -> Var_Index {
 		return 0
 	}
 
+	is_temp := v.kind == .Local || v.kind == .Param || v.kind == .Global
+
+	if is_temp && type_register_count(pg, v.type) > MAX_VAR_REGISTERS {
+		check_error(
+			ch,
+			v.file,
+			v.line,
+			"'%s' is too big. A variable can use at most %d vec4 registers",
+			v.name,
+			MAX_VAR_REGISTERS,
+		)
+		return 0
+	}
+
 	append(&pg.vars, v)
 	idx := Var_Index(len(pg.vars) - 1)
 	append(&ch.symbols, Symbol { kind = .Var, name = v.name, index = i32(idx) })
@@ -286,13 +304,61 @@ check_type :: proc(ch: ^Checker, t: Ast_Type) -> Type_Index {
 	return type
 }
 
+UNSUPPORTED_TYPE_NAMES :: []string {
+	"double", "dvec2", "dvec3", "dvec4", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3",
+	"mat3x4", "mat4x2", "mat4x3", "mat4x4", "sampler1D", "sampler3D", "samplerCube",
+	"sampler2DArray", "sampler2DShadow", "sampler2DRect", "sampler2DMS", "isampler2D",
+	"usampler2D",
+}
+
+RESERVED_WORDS :: []string {
+	CONSTANTS_BLOCK_NAME, "attribute", "varying", "centroid", "invariant", "common",
+	"partition", "active", "asm", "class", "union", "enum", "typedef", "template", "this",
+	"packed", "goto", "inline", "noinline", "volatile", "public", "static", "extern",
+	"external", "interface", "long", "short", "half", "fixed", "unsigned", "superp", "input",
+	"output", "filter", "sizeof", "cast", "namespace", "using", "sample", "patch",
+	"subroutine", "resource", "atomic_uint", "coherent", "restrict", "readonly", "writeonly",
+	"precise", "register",
+}
+
+reserved_names: [256]string
+
+reserved_name_slot :: proc "contextless" (name: string) -> u32 {
+	hash := u32(2166136261)
+
+	for i in 0..<len(name) {
+		hash = name_hash_step(hash, name[i])
+	}
+
+	slot := hash % 256
+
+	for reserved_names[slot] != "" && reserved_names[slot] != name {
+		slot = (slot + 1) % 256
+	}
+
+	return slot
+}
+
+@(init)
+init_reserved_names :: proc "contextless" () {
+	for name in UNSUPPORTED_TYPE_NAMES {
+		reserved_names[reserved_name_slot(name)] = name
+	}
+
+	for name in RESERVED_WORDS {
+		reserved_names[reserved_name_slot(name)] = name
+	}
+
+	for t in BUILTIN_TYPES {
+		reserved_names[reserved_name_slot(t.name)] = t.name
+	}
+}
+
 is_unsupported_type_name :: proc(name: string) -> bool {
-	switch name {
-	case "double", "dvec2", "dvec3", "dvec4", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3",
-	     "mat3x4", "mat4x2", "mat4x3", "mat4x4", "sampler1D", "sampler3D", "samplerCube",
-	     "sampler2DArray", "sampler2DShadow", "sampler2DRect", "sampler2DMS", "isampler2D",
-	     "usampler2D":
-		return true
+	for n in UNSUPPORTED_TYPE_NAMES {
+		if n == name {
+			return true
+		}
 	}
 
 	return false
@@ -307,18 +373,7 @@ is_reserved_name :: proc(name: string) -> bool {
 		return true
 	}
 
-	switch name {
-	case CONSTANTS_BLOCK_NAME, "attribute", "varying", "centroid", "invariant", "common",
-	     "partition", "active", "asm", "class", "union", "enum", "typedef", "template", "this",
-	     "packed", "goto", "inline", "noinline", "volatile", "public", "static", "extern",
-	     "external", "interface", "long", "short", "half", "fixed", "unsigned", "superp", "input",
-	     "output", "filter", "sizeof", "cast", "namespace", "using", "sample", "patch",
-	     "subroutine", "resource", "atomic_uint", "coherent", "restrict", "readonly", "writeonly",
-	     "precise", "register", "double":
-		return true
-	}
-
-	return false
+	return reserved_names[reserved_name_slot(name)] != ""
 }
 
 check_array_suffix :: proc(
@@ -353,6 +408,12 @@ check_array_suffix :: proc(
 check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 	pg := ch.pg
 	name := s.name
+	is_builtin_type := known_names[name.known].type != T_NONE
+
+	if is_builtin_type || declared_in_current_scope(ch, name.text, .Type) {
+		check_error(ch, name.file, name.line, "The type '%s' is already declared", name.text)
+		return
+	}
 
 	if is_reserved_name(name.text) {
 		check_error(
@@ -363,13 +424,6 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 			name.text,
 		)
 		declare_invalid(ch, .Type, name.text)
-		return
-	}
-
-	is_builtin_type := known_names[name.known].type != T_NONE
-
-	if is_builtin_type || declared_in_current_scope(ch, name.text, .Type) {
-		check_error(ch, name.file, name.line, "The type '%s' is already declared", name.text)
 		return
 	}
 
@@ -679,6 +733,17 @@ declare_global :: proc(
 
 	if type == T_VOID {
 		check_error(ch, name.file, name.line, "'%s' cannot be void", name.text)
+		return 0
+	}
+
+	if known_names[name.known].builtin != .None {
+		check_error(
+			ch,
+			name.file,
+			name.line,
+			"'%s' is a built-in function, so it cannot be the name of a global variable",
+			name.text,
+		)
 		return 0
 	}
 
@@ -1146,10 +1211,21 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 	pg.funcs[func_idx].file = name.file
 	pg.funcs[func_idx].line = name.line
 	ch.cur_func = func_idx
+	ch.found_return = false
 	ch.owner = { .Func, i32(func_idx) }
 	body := check_block(ch, f.body, false)
 	ch.owner = {}
 	ch.cur_func = 0
+
+	if return_type != T_VOID && !ch.found_return {
+		check_error(
+			ch,
+			name.file,
+			name.line,
+			"The function '%s' never returns a value",
+			name.text,
+		)
+	}
 	pg.funcs[func_idx].body = body
 	pop_scope(ch)
 	append(&pg.decls, Decl { kind = .Func, index = i32(func_idx) })
@@ -1192,7 +1268,8 @@ check_block :: proc(ch: ^Checker, s: Ast_Stmt_Index, new_scope: bool) -> Stmt_In
 	}
 
 	block := new_stmt(pg, Stmt { kind = .Block, file = st.tok.file, line = st.tok.line })
-	pg.stmts[block].first = check_stmt_list(ch, st.first)
+	first := check_stmt_list(ch, st.first)
+	pg.stmts[block].first = first
 
 	if new_scope {
 		pop_scope(ch)
@@ -1441,6 +1518,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 	case .Return:
 		value: Expr_Index
 		return_type := pg.funcs[ch.cur_func].return_type
+		ch.found_return = true
 
 		if st.expr != 0 {
 			value = check_expr(ch, st.expr).expr
@@ -1608,10 +1686,31 @@ mark_fragment_only :: proc(ch: ^Checker, tok: Token) {
 	f.fragment_only_what = tok.text
 }
 
+ref_node_less :: proc(a: Ref_Node, b: Ref_Node) -> bool {
+	if a.kind != b.kind {
+		return a.kind < b.kind
+	}
+
+	return a.index < b.index
+}
+
 check_reachable_refs :: proc(ch: ^Checker, from: Ref_Node, stage: Stage) {
-	for r in ch.refs {
+	lo := 0
+	hi := len(ch.refs)
+
+	for lo < hi {
+		mid := (lo + hi) / 2
+
+		if ref_node_less(ch.refs[mid].from, from) {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+
+	for r in ch.refs[lo:] {
 		if r.from != from {
-			continue
+			break
 		}
 
 		switch r.to.kind {
@@ -1698,6 +1797,10 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 	ch.visiting_funcs = make([]bit_set[Stage], len(pg.funcs), pg.allocator)
 	ch.reached_inits = make([]bit_set[Stage], len(pg.vars), pg.allocator)
 
+	slice.stable_sort_by(ch.refs[:], proc(a: Ref, b: Ref) -> bool {
+		return ref_node_less(a.from, b.from)
+	})
+
 	for stage in ([2]Stage { .Vertex, .Fragment }) {
 		if pg.main_funcs[stage] == 0 {
 			check_error(
@@ -1766,6 +1869,17 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 		offset = (offset + align - 1) / align * align
 		pg.vars[u].offset = i32(offset)
 		offset += size
+
+		if offset > MAX_CONSTANTS_SIZE {
+			check_error(
+				ch,
+				pg.vars[u].file,
+				pg.vars[u].line,
+				"The uniforms are too big. All uniforms together can use at most %d bytes",
+				MAX_CONSTANTS_SIZE,
+			)
+			return
+		}
 	}
 
 	if pg.uses_frag_coord_flip {

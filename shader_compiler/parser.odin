@@ -39,6 +39,7 @@ Ast_Expr :: struct {
 	args_start: i32,
 	args_count: i32,
 	unsized: bool,
+	depth: u16,
 	ival: i64,
 	fval: f64,
 }
@@ -327,6 +328,26 @@ expect :: proc(ps: ^Parser, kind: Token_Kind, what: string) -> Token {
 }
 
 new_ast_expr :: proc(ps: ^Parser, e: Ast_Expr) -> Ast_Expr_Index {
+	e := e
+	exprs := ps.ast.exprs[:]
+	depth := max(exprs[e.a].depth, exprs[e.b].depth, exprs[e.c].depth)
+
+	for i in 0..<e.args_count {
+		depth = max(depth, exprs[ps.ast.expr_args[e.args_start + i]].depth)
+	}
+
+	if depth >= MAX_EXPR_DEPTH {
+		parse_error(
+			ps,
+			e.tok.file,
+			e.tok.line,
+			"The expression is too long. Split it into several statements",
+		)
+	} else {
+		depth += 1
+	}
+
+	e.depth = depth
 	append(&ps.ast.exprs, e)
 	return Ast_Expr_Index(len(ps.ast.exprs) - 1)
 }

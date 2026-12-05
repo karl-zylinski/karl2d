@@ -7,6 +7,8 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 
+MAX_NAME_LENGTH :: 1000
+
 Token_Kind :: enum u8 {
 	EOF,
 	Ident,
@@ -856,6 +858,19 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 			}
 
 			text := string(src[start:i])
+
+			if len(text) > MAX_NAME_LENGTH {
+				lex_error(
+					l,
+					file,
+					line,
+					"The name '%s...' is too long, a name can be at most %d characters",
+					text[:32],
+					MAX_NAME_LENGTH,
+				)
+				return
+			}
+
 			known := find_known_name(text, hash)
 			token := Token {
 				kind = known == 0 ? .Ident : known_names[known].kind,
