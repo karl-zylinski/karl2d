@@ -52,6 +52,9 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: odin test tests/memory_leak -define:KARL2D_RENDER_BACKEND=nil -define:KARL2D_AUDIO_BACKEND=nil -define:ODIN_TEST_THREADS=1
 
+      - name: shader compiler error tests
+        run: odin run tests/shader_compiler -define:KARL2D_RENDER_BACKEND=nil -define:KARL2D_AUDIO_BACKEND=nil -- errors
+
       - name: raylib_shaders_texture_waves (gl)
         run: odin check examples/raylib_shaders_texture_waves -no-threaded-checker -vet -strict-style -define:KARL2D_RENDER_BACKEND=gl
 

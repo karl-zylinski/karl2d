@@ -25,6 +25,9 @@ Checker :: struct {
 	reached_funcs: []bit_set[Shader_Stage],
 	visiting_funcs: []bit_set[Shader_Stage],
 	reached_inits: []bit_set[Shader_Stage],
+	func_nesting: []int,
+	nesting: int,
+	reach_nesting: int,
 	errors: ^[dynamic]Compile_Error,
 	failed: bool,
 }
@@ -55,6 +58,7 @@ Ref_Node :: struct {
 
 Ref :: struct {
 	to: Ref_Node,
+	nesting: i32,
 	using pos: Pos,
 }
 
@@ -136,7 +140,7 @@ pop_scope :: proc(ch: ^Checker) {
 }
 
 record_ref :: proc(ch: ^Checker, to: Ref_Node, pos: Pos) {
-	append(&ch.refs, Ref { to = to, pos = pos })
+	append(&ch.refs, Ref { to = to, nesting = i32(ch.nesting), pos = pos })
 }
 
 lookup_symbol :: proc(ch: ^Checker, name: string) -> (Symbol, bool) {
@@ -1364,6 +1368,8 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 
 	st := ch.ast.stmts[s]
 	tok := st.tok
+	ch.nesting += 1
+	defer ch.nesting -= 1
 
 	switch st.kind {
 	case .None:
@@ -1597,7 +1603,15 @@ check_reachable_refs :: proc(ch: ^Checker, range: Ref_Range, stage: Shader_Stage
 		case .None:
 
 		case .Func:
+			step := int(r.nesting) + 1
+
+			if ch.reach_nesting + step > MAX_NESTING {
+				continue
+			}
+
+			ch.reach_nesting += step
 			check_reachable_func(ch, Func_Index(r.to.index), stage, r.pos)
+			ch.reach_nesting -= step
 
 		case .Var:
 			check_reachable_var(ch, Var_Index(r.to.index), stage, r.pos)
@@ -1683,11 +1697,65 @@ check_reachable_func :: proc(
 	ch.visiting_funcs[fi] -= { stage }
 }
 
+check_call_nesting :: proc(ch: ^Checker, fi: Func_Index, depth: int) -> int {
+	if ch.func_nesting[fi] > 0 {
+		return ch.func_nesting[fi] - 1
+	}
+
+	result := 0
+	range := ch.func_refs[fi]
+
+	for r in ch.refs[range.start:][:range.count] {
+		if r.to.kind != .Func {
+			continue
+		}
+
+		step := int(r.nesting) + 1
+		sub := -1
+
+		if depth + step <= MAX_NESTING {
+			sub = check_call_nesting(ch, Func_Index(r.to.index), depth + step)
+		}
+
+		if sub < 0 {
+			if depth + step > MAX_NESTING {
+				check_error(
+					ch,
+					r.pos,
+					"The code is nested too deeply when counting the code inside called " +
+					"functions, the limit is %d levels",
+					MAX_NESTING,
+				)
+			}
+
+			return -1
+		}
+
+		if depth + step + sub > MAX_NESTING {
+			check_error(
+				ch,
+				r.pos,
+				"The code is nested too deeply when counting the code inside called functions, " +
+				"the limit is %d levels",
+				MAX_NESTING,
+			)
+
+			return -1
+		}
+
+		result = max(result, step + sub)
+	}
+
+	ch.func_nesting[fi] = result + 1
+	return result
+}
+
 check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16) {
 	pg := ch.pg
 	ch.reached_funcs = make([]bit_set[Shader_Stage], len(pg.funcs), pg.temp_allocator)
 	ch.visiting_funcs = make([]bit_set[Shader_Stage], len(pg.funcs), pg.temp_allocator)
 	ch.reached_inits = make([]bit_set[Shader_Stage], len(pg.vars), pg.temp_allocator)
+	ch.func_nesting = make([]int, len(pg.funcs), pg.temp_allocator)
 	resize(&ch.func_refs, len(pg.funcs))
 	resize(&ch.var_refs, len(pg.vars))
 
@@ -1703,6 +1771,10 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 		}
 
 		check_reachable_func(ch, pg.main_funcs[stage], stage, {})
+	}
+
+	if len(ch.errors) == 0 && check_call_nesting(ch, pg.main_funcs[.Vertex], 0) >= 0 {
+		check_call_nesting(ch, pg.main_funcs[.Fragment], 0)
 	}
 
 	if pg.frag_output == 0 {
