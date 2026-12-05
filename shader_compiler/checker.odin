@@ -629,16 +629,10 @@ check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 		type = pg.exprs[init.expr].type
 	}
 
-	declare_global(ch, q, type, v.name, init)
-
-	if ch.failed {
-		return
-	}
-
-	declared := ch.symbols[len(ch.symbols) - 1]
+	declared := declare_global(ch, q, type, v.name, init)
 
 	for &r in ch.refs[refs_start:] {
-		r.from.index = declared.index
+		r.from.index = i32(declared)
 	}
 }
 
@@ -648,20 +642,20 @@ declare_global :: proc(
 	type: Type_Index,
 	name: Token,
 	init_operand: Operand,
-) {
+) -> Var_Index {
 	pg := ch.pg
 	init := init_operand.expr
 
 	if type == T_VOID {
 		check_error(ch, name.file, name.line, "'%s' cannot be void", name.text)
-		return
+		return 0
 	}
 
 	if init != 0 {
 		init = convert_to(ch, init, type, "initial value")
 
 		if ch.failed {
-			return
+			return 0
 		}
 	}
 
@@ -687,7 +681,7 @@ declare_global :: proc(
 			"A sampler2D can only be declared as 'uniform sampler2D %s;'",
 			name.text,
 		)
-		return
+		return 0
 	}
 
 	if q.is_uniform {
@@ -703,7 +697,7 @@ declare_global :: proc(
 				"Too many textures, a shader can use at most %d",
 				MAX_TEXTURES,
 			)
-			return
+			return 0
 		}
 
 		if init != 0 && init_operand.mode != .Constant {
@@ -714,7 +708,7 @@ declare_global :: proc(
 				"The default value of the uniform '%s' must be constant",
 				name.text,
 			)
-			return
+			return 0
 		}
 
 		if init != 0 && !is_sampler {
@@ -729,7 +723,7 @@ declare_global :: proc(
 					"matrices and arrays of those are supported",
 					name.text,
 				)
-				return
+				return 0
 			}
 		}
 
@@ -743,7 +737,7 @@ declare_global :: proc(
 				"Use an int instead",
 				name.text,
 			)
-			return
+			return 0
 		}
 
 		for existing in list {
@@ -765,12 +759,12 @@ declare_global :: proc(
 					"The uniform '%s' has a different type in the other stage",
 					name.text,
 				)
-				return
+				return 0
 			}
 
 			pg.vars[existing].stage = .Shared
 			append(&ch.symbols, Symbol { kind = .Var, name = ev.name, index = i32(existing) })
-			return
+			return existing
 		}
 
 		idx := declare_var(ch, v)
@@ -780,7 +774,7 @@ declare_global :: proc(
 			append(&pg.decls, Decl { kind = .Var, index = i32(idx) })
 		}
 
-		return
+		return idx
 	}
 
 	if q.is_in || q.is_out {
@@ -788,17 +782,17 @@ declare_global :: proc(
 
 		if ty.kind != .Scalar && ty.kind != .Vector {
 			check_error(ch, name.file, name.line, "'%s' must be a number or a vector", name.text)
-			return
+			return 0
 		}
 
 		if ty.scalar == .Bool {
 			check_error(ch, name.file, name.line, "'%s' cannot be a bool", name.text)
-			return
+			return 0
 		}
 
 		if init != 0 {
 			check_error(ch, name.file, name.line, "'%s' cannot have an initial value", name.text)
-			return
+			return 0
 		}
 
 		v.kind = q.is_in ? .Input : .Output
@@ -812,7 +806,7 @@ declare_global :: proc(
 					"The vertex input '%s' must be a float or a float vector",
 					name.text,
 				)
-				return
+				return 0
 			}
 
 			idx := declare_var(ch, v)
@@ -821,7 +815,7 @@ declare_global :: proc(
 				append(&pg.inputs, idx)
 			}
 
-			return
+			return idx
 		}
 
 		if ch.stage == .Fragment && q.is_out {
@@ -833,16 +827,16 @@ declare_global :: proc(
 					"The fragment output '%s' must be a vec4",
 					name.text,
 				)
-				return
+				return 0
 			}
 
 			if pg.frag_output != 0 {
 				check_error(ch, name.file, name.line, "Only one fragment output is supported")
-				return
+				return 0
 			}
 
 			pg.frag_output = declare_var(ch, v)
-			return
+			return pg.frag_output
 		}
 
 		if ty.scalar != .Float {
@@ -856,7 +850,7 @@ declare_global :: proc(
 				append(&pg.stage_links, Stage_Link { vertex_var = idx })
 			}
 
-			return
+			return idx
 		}
 
 		for &link in pg.stage_links {
@@ -876,7 +870,7 @@ declare_global :: proc(
 					type_name(pg, type),
 					type_name(pg, vv.type),
 				)
-				return
+				return 0
 			}
 
 			if vv.interpolation != v.interpolation {
@@ -887,11 +881,11 @@ declare_global :: proc(
 					"'%s' has a different interpolation in the vertex stage",
 					name.text,
 				)
-				return
+				return 0
 			}
 
 			link.fragment_var = declare_var(ch, v)
-			return
+			return link.fragment_var
 		}
 
 		check_error(
@@ -901,7 +895,7 @@ declare_global :: proc(
 			"The fragment input '%s' has no matching 'out' in the vertex stage",
 			name.text,
 		)
-		return
+		return 0
 	}
 
 	if init != 0 && init_operand.mode != .Constant {
@@ -912,13 +906,13 @@ declare_global :: proc(
 			"The initial value of '%s' must be constant. Assign it inside main instead",
 			name.text,
 		)
-		return
+		return 0
 	}
 
 	if q.is_const {
 		if init == 0 {
 			check_error(ch, name.file, name.line, "The constant '%s' needs a value", name.text)
-			return
+			return 0
 		}
 
 		v.is_const = true
@@ -930,6 +924,8 @@ declare_global :: proc(
 	if idx != 0 {
 		append(&pg.decls, Decl { kind = .Var, index = i32(idx) })
 	}
+
+	return idx
 }
 
 set_const_value :: proc(pg: ^Program, v: ^Var, init: Expr_Index) {
