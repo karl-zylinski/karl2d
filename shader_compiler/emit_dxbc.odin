@@ -1232,18 +1232,18 @@ emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -
 		var_values = make([]Dx_Value, len(pg.vars), pg.allocator),
 	}
 
-	g.code = make([dynamic]u32, 0, 4096, pg.allocator)
-	g.indexables = make([dynamic]u32, 0, 16, pg.allocator)
-	g.frames = make([dynamic]Dx_Frame, 0, 16, pg.allocator)
-	g.loops = make([dynamic]Stmt_Index, 0, 16, pg.allocator)
-	g.markers = make([dynamic]Dx_Marker, 0, 256, pg.allocator)
-	g.locals = make([dynamic]Dx_Local, 0, 64, pg.allocator)
+	g.code = make([dynamic]u32, pg.allocator)
+	g.indexables = make([dynamic]u32, pg.allocator)
+	g.frames = make([dynamic]Dx_Frame, pg.allocator)
+	g.loops = make([dynamic]Stmt_Index, pg.allocator)
+	g.markers = make([dynamic]Dx_Marker, pg.allocator)
+	g.locals = make([dynamic]Dx_Local, pg.allocator)
 	main_func := pg.funcs[pg.main_funcs[stage]]
 	append(&g.markers, Dx_Marker { 0, main_func.pos })
 	g.mark_file = main_func.file
 	g.mark_line = main_func.line
-	inputs := make([dynamic]Dx_Signature_Element, 0, 16, pg.allocator)
-	outputs := make([dynamic]Dx_Signature_Element, 0, 16, pg.allocator)
+	inputs := make([dynamic]Dx_Signature_Element, pg.allocator)
+	outputs := make([dynamic]Dx_Signature_Element, pg.allocator)
 	link_base := u32(1)
 	vertex_id_register := u32(len(pg.inputs))
 	instance_id_register := u32(len(pg.inputs) + 1)

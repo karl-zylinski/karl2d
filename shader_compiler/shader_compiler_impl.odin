@@ -224,14 +224,14 @@ _compile :: proc(
 	temp_allocator: runtime.Allocator,
 	error_allocator: runtime.Allocator,
 ) -> (Compiled_Shader, []Compile_Error, bool) {
-	errors := make([dynamic]Compile_Error, 0, 8, error_allocator)
+	errors := make([dynamic]Compile_Error, error_allocator)
 
 	if targets == {} {
 		append(&errors, Compile_Error { message = "No targets to compile for" })
 		return nil, errors[:], false
 	}
 
-	files := make([dynamic]Source_File, 0, 8, temp_allocator)
+	files := make([dynamic]Source_File, temp_allocator)
 
 	vertex_tokens, vertex_lex_ok := lex(
 		&files,
@@ -269,7 +269,7 @@ _compile :: proc(
 	pg := Program {
 		allocator = temp_allocator,
 		files = files[:],
-		types = make([dynamic]Type, 0, 64, temp_allocator),
+		types = make([dynamic]Type, temp_allocator),
 		exprs = make([dynamic]Expr, 1, token_count * 3 / 4 + 64, temp_allocator),
 		expr_args = make([dynamic]Expr_Index, 0, token_count / 2 + 32, temp_allocator),
 		stmts = make([dynamic]Stmt, 1, token_count / 5 + 32, temp_allocator),
@@ -277,9 +277,9 @@ _compile :: proc(
 		funcs = make([dynamic]Func, 1, token_count / 24 + 16, temp_allocator),
 		decls = make([dynamic]Decl, 0, token_count / 16 + 16, temp_allocator),
 		uniforms = make([dynamic]Var_Index, 0, token_count / 48 + 16, temp_allocator),
-		textures = make([dynamic]Var_Index, 0, MAX_TEXTURES, temp_allocator),
-		inputs = make([dynamic]Var_Index, 0, 8, temp_allocator),
-		stage_links = make([dynamic]Stage_Link, 0, 16, temp_allocator),
+		textures = make([dynamic]Var_Index, temp_allocator),
+		inputs = make([dynamic]Var_Index, temp_allocator),
+		stage_links = make([dynamic]Stage_Link, temp_allocator),
 	}
 
 	append(&pg.types, Type {})

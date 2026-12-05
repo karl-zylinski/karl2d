@@ -428,7 +428,7 @@ dxo_structure :: proc(o: ^DXO) -> bool {
 	o.end_at = make([]int, n, o.allocator)
 	o.else_at = make([]int, n, o.allocator)
 	o.owner = make([]int, n, o.allocator)
-	stack := make([dynamic]int, 0, 16, o.allocator)
+	stack := make([dynamic]int, o.allocator)
 
 	for i in 0..<n {
 		o.end_at[i] = -1
@@ -829,7 +829,7 @@ dxo_coalesce :: proc(o: ^DXO) -> bool {
 	touched_temps := make([]bool, o.temps, o.allocator)
 	touched_outputs: u64
 	touched_arrays: u64
-	writers := make([dynamic][2]int, 0, 8, o.allocator)
+	writers := make([dynamic][2]int, o.allocator)
 
 	for q in 0..<len(o.ins) {
 		qi := o.ins[q]
@@ -1644,8 +1644,8 @@ dxo_propagate_copies :: proc(o: ^DXO) -> bool {
 		has_else: bool,
 	}
 
-	table := make([dynamic]DXO_Copy, 0, 64, o.allocator)
-	frames := make([dynamic]Frame, 0, 8, o.allocator)
+	table := make([dynamic]DXO_Copy, o.allocator)
+	frames := make([dynamic]Frame, o.allocator)
 	changed := false
 	w := o.words
 
@@ -1810,7 +1810,7 @@ dxo_split :: proc(o: ^DXO) {
 	parent := make([dynamic]int, slots, slots + len(o.ops), o.allocator)
 	state := make([]int, slots, o.allocator)
 	node_of := make([]int, len(o.ops), o.allocator)
-	frames := make([dynamic]Frame, 0, 16, o.allocator)
+	frames := make([dynamic]Frame, o.allocator)
 	reachable := true
 
 	for i in 0..<slots {
@@ -2541,7 +2541,7 @@ dxo_cse_match :: proc(
 }
 
 dxo_cse :: proc(o: ^DXO) -> bool {
-	avail := make([dynamic]DXO_Avail, 0, 32, o.allocator)
+	avail := make([dynamic]DXO_Avail, o.allocator)
 	version := make([]u32, o.temps, o.allocator)
 	changed := false
 

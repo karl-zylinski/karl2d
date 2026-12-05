@@ -72,11 +72,11 @@ check :: proc(
 	checker := Checker {
 		pg = pg,
 		errors = errors,
-		symbols = make([dynamic]Symbol, 0, 128, pg.allocator),
-		refs = make([dynamic]Ref, 0, 64, pg.allocator),
-		func_refs = make([dynamic]Ref_Range, 0, 16, pg.allocator),
-		var_refs = make([dynamic]Ref_Range, 0, 64, pg.allocator),
-		scope_marks = make([dynamic]int, 0, 32, pg.allocator),
+		symbols = make([dynamic]Symbol, pg.allocator),
+		refs = make([dynamic]Ref, pg.allocator),
+		func_refs = make([dynamic]Ref_Range, pg.allocator),
+		var_refs = make([dynamic]Ref_Range, pg.allocator),
+		scope_marks = make([dynamic]int, pg.allocator),
 	}
 
 	ch := &checker
@@ -370,7 +370,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 		return
 	}
 
-	fields := make([dynamic]Field, 0, 8, pg.allocator)
+	fields := make([dynamic]Field, pg.allocator)
 
 	for i in 0..<s.fields_count {
 		field := ch.ast.vars[s.fields_start + i]
@@ -535,8 +535,8 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 	pg := ch.pg
 	location := check_location(ch, b.q)
-	fields := make([dynamic]Field, 0, 8, pg.allocator)
-	names := make([dynamic]Token, 0, 8, pg.allocator)
+	fields := make([dynamic]Field, pg.allocator)
+	names := make([dynamic]Token, pg.allocator)
 
 	for i in 0..<b.members_count {
 		member := ch.ast.vars[b.members_start + i]
@@ -1023,7 +1023,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		return
 	}
 
-	params := make([dynamic]Var_Index, 0, 8, pg.allocator)
+	params := make([dynamic]Var_Index, pg.allocator)
 	push_scope(ch)
 
 	for i in 0..<f.params_count {
@@ -1521,7 +1521,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 	ch.switch_depth += 1
 	first := Stmt_Index(0)
 	last := Stmt_Index(0)
-	values := make([dynamic]i64, 0, 8, pg.allocator)
+	values := make([dynamic]i64, pg.allocator)
 
 	for c := st.first; c != 0; c = ch.ast.stmts[c].next {
 		label := ch.ast.stmts[c]

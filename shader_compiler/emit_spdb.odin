@@ -327,7 +327,7 @@ spdb_symbol_end :: proc(buf: ^[dynamic]u8, start: int) {
 }
 
 spdb_names_stream :: proc(names: []string, offsets: []u32, allocator: runtime.Allocator) -> []u8 {
-	buf := make([dynamic]u8, 0, 256, allocator)
+	buf := make([dynamic]u8, allocator)
 	put_u32(&buf, 0xeffeeffe)
 	put_u32(&buf, 1)
 	size_at := len(buf)
@@ -370,7 +370,7 @@ spdb_info_stream :: proc(
 	stream_indices: []u32,
 	allocator: runtime.Allocator,
 ) -> []u8 {
-	buf := make([dynamic]u8, 0, 256, allocator)
+	buf := make([dynamic]u8, allocator)
 	put_u32(&buf, 20000404)
 	guid_copy := guid
 	put_u32(&buf, get_u32(guid_copy[:], 0))
@@ -474,7 +474,7 @@ spdb_msf :: proc(streams: [][]u8, allocator: runtime.Allocator) -> []u8 {
 	}
 
 	next_page := 3
-	directory := make([dynamic]u8, 0, 256, allocator)
+	directory := make([dynamic]u8, allocator)
 	put_u32(&directory, u32(len(streams)))
 
 	for s in streams {
@@ -561,8 +561,8 @@ emit_spdb :: proc(
 	streams[STREAM_NAMES] = spdb_names_stream(file_names, file_name_offsets, pg.allocator)
 	streams[4] = spdb_type_stream(STREAM_IPI_HASH, nil, 0, pg.allocator)
 	types := Spdb_Types { pg = pg, ids = make([]u32, len(pg.types), pg.allocator) }
-	types.records = make([dynamic]u8, 0, 1024, pg.allocator)
-	types.hashes = make([dynamic]u32, 0, 64, pg.allocator)
+	types.records = make([dynamic]u8, pg.allocator)
+	types.hashes = make([dynamic]u32, pg.allocator)
 
 	for f, f_idx in pg.files {
 		streams[STREAM_FIRST_FILE + f_idx] = f.source
@@ -708,7 +708,7 @@ emit_spdb :: proc(
 	put_u32(&module, 4)
 	put_u32(&module, 0)
 	streams[STREAM_MODULE] = module[:]
-	symbols := make([dynamic]u8, 0, 32, pg.allocator)
+	symbols := make([dynamic]u8, pg.allocator)
 	sym = spdb_symbol_begin(&symbols, 0x1125)
 	put_u32(&symbols, 0)
 	put_u32(&symbols, u32(proc_offset))
@@ -716,13 +716,13 @@ emit_spdb :: proc(
 	put_string(&symbols, "main")
 	spdb_symbol_end(&symbols, sym)
 	streams[STREAM_SYMBOLS] = symbols[:]
-	globals := make([dynamic]u8, 0, 16, pg.allocator)
+	globals := make([dynamic]u8, pg.allocator)
 	put_u32(&globals, 0xffffffff)
 	put_u32(&globals, 0xf12f091a)
 	put_u32(&globals, 0)
 	put_u32(&globals, 0)
 	streams[STREAM_GLOBALS] = globals[:]
-	publics := make([dynamic]u8, 0, 44, pg.allocator)
+	publics := make([dynamic]u8, pg.allocator)
 	put_u32(&publics, 16)
 
 	for _ in 0..<6 {
@@ -731,7 +731,7 @@ emit_spdb :: proc(
 
 	append(&publics, ..globals[:])
 	streams[STREAM_PUBLICS] = publics[:]
-	dbi := make([dynamic]u8, 0, 512, pg.allocator)
+	dbi := make([dynamic]u8, pg.allocator)
 	put_u32(&dbi, 0xffffffff)
 	put_u32(&dbi, 19990903)
 	put_u32(&dbi, 1)

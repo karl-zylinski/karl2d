@@ -78,7 +78,7 @@ emit_rdef :: proc(
 	constants_used: bool,
 	textures_used: bit_set[0..<32],
 ) -> []u8 {
-	buf := make([dynamic]u8, 0, 512, pg.allocator)
+	buf := make([dynamic]u8, pg.allocator)
 	resize(&buf, 28)
 	binding_count := constants_used ? 1 : 0
 

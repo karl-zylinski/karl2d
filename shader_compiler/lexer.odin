@@ -132,8 +132,8 @@ lex :: proc(
 		load_include = load_include,
 		stage = stage,
 		files = files,
-		included = make([dynamic]int, 0, 8, allocator),
-		macros = make([dynamic]Macro, 0, 16, allocator),
+		included = make([dynamic]int, allocator),
+		macros = make([dynamic]Macro, allocator),
 		tokens = make([dynamic]Token, 0, len(source) / 2 + 16, allocator),
 	}
 
@@ -178,8 +178,8 @@ substitute_macro :: proc(
 	condition_start: int,
 	nesting: int,
 ) -> ([]Token, []bool) {
-	arg_starts := make([dynamic]int, 0, 8, l.allocator)
-	arg_ends := make([dynamic]int, 0, 8, l.allocator)
+	arg_starts := make([dynamic]int, l.allocator)
+	arg_ends := make([dynamic]int, l.allocator)
 	depth := 0
 	start := 0
 
@@ -504,7 +504,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 	i := 0
 	n := len(src)
 	line_has_token := false
-	active := make([dynamic]string, 0, 8, l.allocator)
+	active := make([dynamic]string, l.allocator)
 	call_start := -1
 	call_depth := 0
 	define_macro := -1
@@ -706,7 +706,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 
 				if i < n && src[i] == '(' {
 					macro.is_function = true
-					params := make([dynamic]string, 0, 4, l.allocator)
+					params := make([dynamic]string, l.allocator)
 					i += 1
 
 					for i < n && src[i] != ')' && src[i] != '\n' {
@@ -1194,7 +1194,7 @@ lex_include :: proc(l: ^Lexer, from_file: int, line: i32, path: string) {
 		joined = strings.concatenate({ from_name[:dir_end + 1], path }, l.allocator)
 	}
 
-	parts := make([dynamic]string, 0, 16, l.allocator)
+	parts := make([dynamic]string, l.allocator)
 	part_start := 0
 
 	for i in 0..=len(joined) {
