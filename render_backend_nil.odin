@@ -139,9 +139,10 @@ rbnil_load_shader :: proc(
 	inputs: []Shader_Input,
 ) -> (
 	handle: Shader_Handle,
+	err: string,
 	ok: bool,
 ) {
-	return Shader_Handle(rbnil_handle(s)), true
+	return Shader_Handle(rbnil_handle(s)), "", true
 }
 
 rbnil_destroy_shader :: proc(s: ^RBNil_State, h: Shader_Handle) {

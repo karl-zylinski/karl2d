@@ -8,6 +8,7 @@ import gl "vendor:wasm/WebGL"
 import hm "core:container/handle_map"
 import "log"
 import "core:strings"
+import "core:fmt"
 import sc "shader_compiler"
 
 RENDER_BACKEND_WEBGL :: Render_Backend_Interface {
@@ -682,6 +683,7 @@ webgl_load_shader :: proc(
 	inputs: []Shader_Input,
 ) -> (
 	_handle: Shader_Handle,
+	_err: string,
 	_ok: bool,
 ) {
 	code := si.code[.GLSL_ES_300]
@@ -691,14 +693,14 @@ webgl_load_shader :: proc(
 	vs_shader, vs_shader_ok := webgl_compile_shader_from_source(code.vertex, gl.VERTEX_SHADER, err[:], &err_msg)
 
 	if !vs_shader_ok  {
-		log.error(err_msg)
+		_err = strings.clone(err_msg, frame_allocator)
 		return
 	}
 	
 	fs_shader, fs_shader_ok := webgl_compile_shader_from_source(code.fragment, gl.FRAGMENT_SHADER, err[:], &err_msg)
 
 	if !fs_shader_ok {
-		log.error(err_msg)
+		_err = strings.clone(err_msg, frame_allocator)
 		gl.DeleteShader(vs_shader)
 		return
 	}
@@ -708,7 +710,7 @@ webgl_load_shader :: proc(
 	gl.DeleteShader(fs_shader)
 
 	if !program_ok {
-		log.error(err_msg)
+		_err = strings.clone(err_msg, frame_allocator)
 		return
 	}
 
@@ -761,11 +763,16 @@ webgl_load_shader :: proc(
 
 	shader_handle, shader_add_err := hm.add(&s.shaders, gl_shd)
 	if shader_add_err != nil {
-		log.errorf("Failed to add shader. Error: %v", shader_add_err)
+		_err = fmt.aprintf(
+			"Failed to add shader. Error: %v",
+			shader_add_err,
+			allocator = frame_allocator,
+		)
+
 		return
 	}
 
-	return shader_handle, true
+	return shader_handle, "", true
 }
 
 webgl_translate_pixel_format :: proc(f: Pixel_Format) -> (internal_format: gl.Enum, format: gl.Enum, type: gl.Enum) {

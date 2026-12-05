@@ -10,6 +10,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:slice"
 import "core:strings"
+import "core:fmt"
 import "core:reflect"
 import "core:time"
 import "core:sync"
@@ -209,7 +210,7 @@ init :: proc(
 		)
 	}
 	
-	s.default_shader = load_shader(default_shader_compiled)
+	s.default_shader, _, _ = load_shader(default_shader_compiled)
 	s.current_shader = s.default_shader
 	_update_batch_vertex_offsets()
 	s.draw_call_changes = DRAW_CALL_CHANGE_ALL
@@ -6797,8 +6798,15 @@ compile_shader_from_files :: proc(
 		vertex_source, vertex_ok = read_entire_file(vertex_filename, frame_allocator)
 
 		if !vertex_ok {
-			log.errorf("Failed reading vertex shader file %v", vertex_filename)
-			return nil, {}, false
+			log.error("Failed compiling shader")
+			errors := make([]Shader_Compile_Error, 1, frame_allocator)
+			errors[0].message = fmt.aprintf(
+				"Failed reading vertex shader file %v",
+				vertex_filename,
+				allocator = frame_allocator,
+			)
+
+			return nil, errors, false
 		}
 
 		vertex_name = vertex_filename
@@ -6815,8 +6823,15 @@ compile_shader_from_files :: proc(
 		fragment_source, fragment_ok = read_entire_file(fragment_filename, frame_allocator)
 
 		if !fragment_ok {
-			log.errorf("Failed reading fragment shader file %v", fragment_filename)
-			return nil, {}, false
+			log.error("Failed compiling shader")
+			errors := make([]Shader_Compile_Error, 1, frame_allocator)
+			errors[0].message = fmt.aprintf(
+				"Failed reading fragment shader file %v",
+				fragment_filename,
+				allocator = frame_allocator,
+			)
+
+			return nil, errors, false
 		}
 
 		fragment_name = fragment_filename
@@ -6955,28 +6970,36 @@ format_shader_compile_errors :: proc(
 // `input_formats` can in many cases be left default initialized. It is used to specify the format
 // of the vertex shader inputs. By formats this means the format that you pass on the CPU side.
 //
-// The second return value is `true` if the shader was loaded correctly. It's optional to handle
-// this error, it will also be logged. In case of failure, the returned `Shader` will still be
-// possible to use, but setting it does nothing: drawing carries on with the shader already set.
+// The third return value is `true` if the shader was loaded correctly. In that case you'll find an
+// error message in the `Load_Shader_Error` return value. The `Load_Shader_Error` is a string that
+// is only valid during the current frame.
 load_shader :: proc(
 	compiled_shader: Compiled_Shader,
 	input_formats: []Shader_Input_Format = {},
-) -> (Shader, bool) #optional_ok {
+) -> (Shader, Load_Shader_Error, bool) {
 	if len(compiled_shader) == 0 {
-		log.error("Failed loading shader: The compiled shader is empty.")
-		return {}, false
+		log.error("Failed loading shader")
+		return {}, "The compiled shader is empty.", false
 	}
 
 	si, si_ok := sc.shader_info_of(compiled_shader)
 
 	if !si_ok {
-		log.error("Failed loading shader: Not a compiled shader, or it comes from another version of the shader compiler.")
-		return {}, false
+		log.error("Failed loading shader")
+		err := "Not a compiled shader, or it comes from another version of the shader compiler."
+		return {}, err, false
 	}
 
 	if s.rb.shader_format not_in si.targets {
-		log.errorf("Failed loading shader: It was not compiled for %v, which the current render backend needs.", s.rb.shader_format)
-		return {}, false
+		log.error("Failed loading shader")
+
+		err := fmt.aprintf(
+			"It was not compiled for %v, which the current render backend needs.",
+			s.rb.shader_format,
+			allocator = frame_allocator,
+		)
+
+		return {}, err, false
 	}
 
 	for f in input_formats {
@@ -6990,8 +7013,15 @@ load_shader :: proc(
 		}
 
 		if !found {
-			log.errorf("Failed loading shader: Got an input format for '%s', but the shader has no vertex input with that name.", f.name)
-			return {}, false
+			log.error("Failed loading shader")
+
+			err := fmt.aprintf(
+				"Got an input format for '%s', but the shader has no vertex input with that name.",
+				f.name,
+				allocator = frame_allocator,
+			)
+
+			return {}, err, false
 		}
 	}
 
@@ -7016,7 +7046,7 @@ load_shader :: proc(
 		}
 	}
 
-	handle, shader_ok := s.rb.load_shader(s.rb_state, si, inputs)
+	handle, rb_err, shader_ok := s.rb.load_shader(s.rb_state, si, inputs)
 
 	if !shader_ok {
 		for i in inputs {
@@ -7024,7 +7054,8 @@ load_shader :: proc(
 		}
 
 		delete(inputs, s.allocator)
-		return {}, false
+		log.error("Failed loading shader")
+		return {}, rb_err, false
 	}
 
 	shd := Shader {
@@ -7087,8 +7118,10 @@ load_shader :: proc(
 
 	shd.vertex_size = input_offset
 	shd.vertex_template = make([]u8, input_offset, s.allocator)
-	return shd, true
+	return shd, "", true
 }
+
+Load_Shader_Error :: string
 
 Shader_Input_Format :: struct {
 	name: string,
