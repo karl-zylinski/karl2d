@@ -845,7 +845,6 @@ dx_sample :: proc(
 dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	pg := g.pg
 	arg_exprs := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
-	t := ex.type
 	a: [4]Dx_Value
 	at: [4]Type_Index
 
@@ -866,6 +865,13 @@ dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 		a[i] = value
 	}
 
+	return dx_builtin_op(g, ex, a, at)
+}
+
+dx_builtin_op :: proc(g: ^Dx, ex: Expr, a: [4]Dx_Value, at: [4]Type_Index) -> Dx_Value {
+	pg := g.pg
+	arg_exprs := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
+	t := ex.type
 	scalar := pg.types[at[0]].scalar
 	n := int(pg.types[at[0]].size)
 	bool_type := retype(pg, t, .Bool)

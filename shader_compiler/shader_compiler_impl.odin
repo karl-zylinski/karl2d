@@ -55,8 +55,8 @@ Expr :: struct {
 	fval: f64,
 }
 
-MAX_NESTING :: 256
-MAX_EXPR_DEPTH :: 1000
+MAX_NESTING :: 128
+MAX_EXPR_DEPTH :: 96
 
 Stmt_Kind :: enum u8 {
 	None,
