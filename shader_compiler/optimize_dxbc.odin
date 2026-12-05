@@ -2865,7 +2865,7 @@ dxo_prepare :: proc(o: ^DXO) -> bool {
 	return dxo_structure(o)
 }
 
-dx_optimize :: proc(g: ^Dx) {
+dx_optimize :: proc(g: ^DX) {
 	pg := g.pg
 	o := DXO {
 		temp_allocator = pg.temp_allocator,

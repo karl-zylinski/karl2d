@@ -8,7 +8,7 @@ import "core:strings"
 CONSTANTS_BLOCK_NAME :: "Karl2D_Constants"
 FRAG_COORD_FLIP_NAME :: "karl2d_frag_coord_flip"
 
-Glsl_Emitter :: struct {
+GLSL_Emitter :: struct {
 	pg: ^Program,
 	b: strings.Builder,
 	using pos: Pos,
@@ -17,27 +17,27 @@ Glsl_Emitter :: struct {
 	frag_coord_prologue: bool,
 }
 
-glsl_w :: proc(g: ^Glsl_Emitter, s: string) {
+glsl_w :: proc(g: ^GLSL_Emitter, s: string) {
 	strings.write_string(&g.b, s)
 }
 
-glsl_nl :: proc(g: ^Glsl_Emitter) {
+glsl_nl :: proc(g: ^GLSL_Emitter) {
 	strings.write_byte(&g.b, '\n')
 	g.line += 1
 }
 
-glsl_line :: proc(g: ^Glsl_Emitter, s: string) {
+glsl_line :: proc(g: ^GLSL_Emitter, s: string) {
 	glsl_w(g, s)
 	glsl_nl(g)
 }
 
-glsl_indent :: proc(g: ^Glsl_Emitter) {
+glsl_indent :: proc(g: ^GLSL_Emitter) {
 	for _ in 0..<g.indent {
 		strings.write_byte(&g.b, '\t')
 	}
 }
 
-glsl_sync_line :: proc(g: ^Glsl_Emitter, pos: Pos) {
+glsl_sync_line :: proc(g: ^GLSL_Emitter, pos: Pos) {
 	if pos.line <= 0 {
 		return
 	}
@@ -70,7 +70,7 @@ glsl_sync_line :: proc(g: ^Glsl_Emitter, pos: Pos) {
 	g.line = pos.line
 }
 
-glsl_type :: proc(g: ^Glsl_Emitter, t: Type_Index) {
+glsl_type :: proc(g: ^GLSL_Emitter, t: Type_Index) {
 	ty := g.pg.types[t]
 
 	if ty.kind == .Array {
@@ -81,7 +81,7 @@ glsl_type :: proc(g: ^Glsl_Emitter, t: Type_Index) {
 	glsl_w(g, ty.name)
 }
 
-glsl_array_suffix :: proc(g: ^Glsl_Emitter, t: Type_Index) {
+glsl_array_suffix :: proc(g: ^GLSL_Emitter, t: Type_Index) {
 	ty := g.pg.types[t]
 
 	if ty.kind != .Array {
@@ -93,7 +93,7 @@ glsl_array_suffix :: proc(g: ^Glsl_Emitter, t: Type_Index) {
 	glsl_w(g, "]")
 }
 
-glsl_declarator :: proc(g: ^Glsl_Emitter, t: Type_Index, name: string) {
+glsl_declarator :: proc(g: ^GLSL_Emitter, t: Type_Index, name: string) {
 	glsl_type(g, t)
 
 	if name != "" {
@@ -104,13 +104,13 @@ glsl_declarator :: proc(g: ^Glsl_Emitter, t: Type_Index, name: string) {
 	glsl_array_suffix(g, t)
 }
 
-glsl_declaration_line :: proc(g: ^Glsl_Emitter, prefix: string, t: Type_Index, name: string) {
+glsl_declaration_line :: proc(g: ^GLSL_Emitter, prefix: string, t: Type_Index, name: string) {
 	glsl_w(g, prefix)
 	glsl_declarator(g, t, name)
 	glsl_line(g, ";")
 }
 
-glsl_int_mod :: proc(g: ^Glsl_Emitter, a: Expr_Index, b: Expr_Index) {
+glsl_int_mod :: proc(g: ^GLSL_Emitter, a: Expr_Index, b: Expr_Index) {
 	glsl_w(g, "(")
 	glsl_expr(g, a, false)
 	glsl_w(g, " - (")
@@ -122,7 +122,7 @@ glsl_int_mod :: proc(g: ^Glsl_Emitter, a: Expr_Index, b: Expr_Index) {
 	glsl_w(g, ")")
 }
 
-glsl_float :: proc(g: ^Glsl_Emitter, value: f64) {
+glsl_float :: proc(g: ^GLSL_Emitter, value: f64) {
 	if math.is_nan(value) {
 		glsl_w(g, "(0.0 / 0.0)")
 		return
@@ -195,7 +195,7 @@ glsl_op :: proc(kind: Token_Kind) -> string {
 	return ""
 }
 
-glsl_args :: proc(g: ^Glsl_Emitter, ex: Expr) {
+glsl_args :: proc(g: ^GLSL_Emitter, ex: Expr) {
 	glsl_w(g, "(")
 
 	for i in 0..<ex.args_count {
@@ -209,7 +209,7 @@ glsl_args :: proc(g: ^Glsl_Emitter, ex: Expr) {
 	glsl_w(g, ")")
 }
 
-glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
+glsl_expr :: proc(g: ^GLSL_Emitter, e: Expr_Index, top: bool) {
 	pg := g.pg
 	ex := pg.exprs[e]
 
@@ -370,7 +370,7 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 	}
 }
 
-glsl_decl_body :: proc(g: ^Glsl_Emitter, v: Var, init: Expr_Index) {
+glsl_decl_body :: proc(g: ^GLSL_Emitter, v: Var, init: Expr_Index) {
 	if v.is_const {
 		glsl_w(g, "const ")
 	}
@@ -383,7 +383,7 @@ glsl_decl_body :: proc(g: ^Glsl_Emitter, v: Var, init: Expr_Index) {
 	}
 }
 
-glsl_body :: proc(g: ^Glsl_Emitter, s: Stmt_Index) {
+glsl_body :: proc(g: ^GLSL_Emitter, s: Stmt_Index) {
 	glsl_line(g, " {")
 	g.indent += 1
 
@@ -411,7 +411,7 @@ glsl_body :: proc(g: ^Glsl_Emitter, s: Stmt_Index) {
 	glsl_w(g, "}")
 }
 
-glsl_stmts :: proc(g: ^Glsl_Emitter, first: Stmt_Index) {
+glsl_stmts :: proc(g: ^GLSL_Emitter, first: Stmt_Index) {
 	pg := g.pg
 	s := first
 
@@ -580,7 +580,7 @@ init_glsl_function_names :: proc "contextless" () {
 	}
 }
 
-glsl_func_name :: proc(g: ^Glsl_Emitter, name: string) {
+glsl_func_name :: proc(g: ^GLSL_Emitter, name: string) {
 	if name_table_has(&glsl_function_names, name) {
 		glsl_w(g, "karl2d_user_")
 	}
@@ -588,7 +588,7 @@ glsl_func_name :: proc(g: ^Glsl_Emitter, name: string) {
 	glsl_w(g, name)
 }
 
-glsl_signature :: proc(g: ^Glsl_Emitter, f: Func) {
+glsl_signature :: proc(g: ^GLSL_Emitter, f: Func) {
 	pg := g.pg
 	glsl_type(g, f.return_type)
 	glsl_array_suffix(g, f.return_type)
@@ -619,7 +619,7 @@ glsl_signature :: proc(g: ^Glsl_Emitter, f: Func) {
 	glsl_w(g, ")")
 }
 
-glsl_interpolation :: proc(g: ^Glsl_Emitter, v: Var) {
+glsl_interpolation :: proc(g: ^GLSL_Emitter, v: Var) {
 	switch v.interpolation {
 	case .Smooth:
 	case .Flat: glsl_w(g, "flat ")
@@ -627,7 +627,7 @@ glsl_interpolation :: proc(g: ^Glsl_Emitter, v: Var) {
 }
 
 emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
-	g := Glsl_Emitter {
+	g := GLSL_Emitter {
 		pg = pg,
 		line = 1,
 	}

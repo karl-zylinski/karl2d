@@ -8,12 +8,12 @@ import "core:strings"
 
 SPDB_PAGE_SIZE :: 512
 
-Spdb_Line :: struct {
+SPDB_Line :: struct {
 	offset: u32,
 	using pos: Pos,
 }
 
-Spdb_Local :: struct {
+SPDB_Local :: struct {
 	name: string,
 	type: Type_Index,
 	register_kind: u16,
@@ -22,14 +22,14 @@ Spdb_Local :: struct {
 	length: u32,
 }
 
-Spdb_Types :: struct {
+SPDB_Types :: struct {
 	pg: ^Program,
 	records: [dynamic]u8,
 	hashes: [dynamic]u32,
 	ids: []u32,
 }
 
-spdb_type_begin :: proc(types: ^Spdb_Types, leaf: u16) -> int {
+spdb_type_begin :: proc(types: ^SPDB_Types, leaf: u16) -> int {
 	start := len(types.records)
 	put_u16(&types.records, 0)
 	put_u16(&types.records, leaf)
@@ -52,7 +52,7 @@ spdb_numeric :: proc(buf: ^[dynamic]u8, value: int) {
 	put_u32(buf, u32(value))
 }
 
-spdb_type_end :: proc(types: ^Spdb_Types, start: int, name: string, hash_name: bool) -> u32 {
+spdb_type_end :: proc(types: ^SPDB_Types, start: int, name: string, hash_name: bool) -> u32 {
 	spdb_pad(&types.records)
 	length := u16(len(types.records) - start - 2)
 	types.records[start] = u8(length)
@@ -75,7 +75,7 @@ spdb_type_end :: proc(types: ^Spdb_Types, start: int, name: string, hash_name: b
 	return u32(0x1000 + len(types.hashes) - 1)
 }
 
-spdb_type_id :: proc(types: ^Spdb_Types, t: Type_Index) -> u32 {
+spdb_type_id :: proc(types: ^SPDB_Types, t: Type_Index) -> u32 {
 	if types.ids[t] != 0 {
 		return types.ids[t]
 	}
@@ -164,7 +164,7 @@ spdb_type_id :: proc(types: ^Spdb_Types, t: Type_Index) -> u32 {
 
 spdb_def_range :: proc(
 	buf: ^[dynamic]u8,
-	local: Spdb_Local,
+	local: SPDB_Local,
 	flags: u16,
 	parent_offset: int,
 	size: int,
@@ -195,7 +195,7 @@ spdb_def_range :: proc(
 spdb_def_ranges :: proc(
 	pg: ^Program,
 	buf: ^[dynamic]u8,
-	local: Spdb_Local,
+	local: SPDB_Local,
 	t: Type_Index,
 	offset: int,
 	nested: bool,
@@ -535,8 +535,8 @@ emit_spdb :: proc(
 	stage: Shader_Stage,
 	shader: []u32,
 	body_start: int,
-	lines: []Spdb_Line,
-	locals: []Spdb_Local,
+	lines: []SPDB_Line,
+	locals: []SPDB_Local,
 ) -> []u8 {
 	shader_bytes := slice.to_bytes(shader)
 	code_offset := u32(body_start * 4)
@@ -560,7 +560,7 @@ emit_spdb :: proc(
 	streams := make([][]u8, STREAM_FIRST_FILE + len(pg.files), pg.temp_allocator)
 	streams[STREAM_NAMES] = spdb_names_stream(file_names, file_name_offsets, pg.temp_allocator)
 	streams[4] = spdb_type_stream(STREAM_IPI_HASH, nil, 0, pg.temp_allocator)
-	types := Spdb_Types { pg = pg, ids = make([]u32, len(pg.types), pg.temp_allocator) }
+	types := SPDB_Types { pg = pg, ids = make([]u32, len(pg.types), pg.temp_allocator) }
 	types.records = make([dynamic]u8, pg.temp_allocator)
 	types.hashes = make([dynamic]u32, pg.temp_allocator)
 

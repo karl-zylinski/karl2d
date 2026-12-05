@@ -60,34 +60,34 @@ Token_Kind :: enum u8 {
 	Xor_Assign,
 	Shl_Assign,
 	Shr_Assign,
-	Kw_Const,
-	Kw_Uniform,
-	Kw_In,
-	Kw_Out,
-	Kw_Inout,
-	Kw_Struct,
-	Kw_If,
-	Kw_Else,
-	Kw_For,
-	Kw_While,
-	Kw_Do,
-	Kw_Return,
-	Kw_Break,
-	Kw_Continue,
-	Kw_Discard,
-	Kw_True,
-	Kw_False,
-	Kw_Layout,
-	Kw_Flat,
-	Kw_Smooth,
-	Kw_Noperspective,
-	Kw_Precision,
-	Kw_Highp,
-	Kw_Mediump,
-	Kw_Lowp,
-	Kw_Switch,
-	Kw_Case,
-	Kw_Default,
+	KW_Const,
+	KW_Uniform,
+	KW_In,
+	KW_Out,
+	KW_Inout,
+	KW_Struct,
+	KW_If,
+	KW_Else,
+	KW_For,
+	KW_While,
+	KW_Do,
+	KW_Return,
+	KW_Break,
+	KW_Continue,
+	KW_Discard,
+	KW_True,
+	KW_False,
+	KW_Layout,
+	KW_Flat,
+	KW_Smooth,
+	KW_Noperspective,
+	KW_Precision,
+	KW_Highp,
+	KW_Mediump,
+	KW_Lowp,
+	KW_Switch,
+	KW_Case,
+	KW_Default,
 }
 
 Token :: struct {
@@ -409,34 +409,34 @@ init_known_names :: proc "contextless" () {
 		known_names[slot] = entry
 	}
 
-	add({ name = "const", kind = .Kw_Const })
-	add({ name = "uniform", kind = .Kw_Uniform })
-	add({ name = "in", kind = .Kw_In })
-	add({ name = "out", kind = .Kw_Out })
-	add({ name = "inout", kind = .Kw_Inout })
-	add({ name = "struct", kind = .Kw_Struct })
-	add({ name = "if", kind = .Kw_If })
-	add({ name = "else", kind = .Kw_Else })
-	add({ name = "for", kind = .Kw_For })
-	add({ name = "while", kind = .Kw_While })
-	add({ name = "do", kind = .Kw_Do })
-	add({ name = "return", kind = .Kw_Return })
-	add({ name = "break", kind = .Kw_Break })
-	add({ name = "continue", kind = .Kw_Continue })
-	add({ name = "discard", kind = .Kw_Discard })
-	add({ name = "true", kind = .Kw_True })
-	add({ name = "false", kind = .Kw_False })
-	add({ name = "layout", kind = .Kw_Layout })
-	add({ name = "flat", kind = .Kw_Flat })
-	add({ name = "smooth", kind = .Kw_Smooth })
-	add({ name = "noperspective", kind = .Kw_Noperspective })
-	add({ name = "precision", kind = .Kw_Precision })
-	add({ name = "highp", kind = .Kw_Highp })
-	add({ name = "mediump", kind = .Kw_Mediump })
-	add({ name = "lowp", kind = .Kw_Lowp })
-	add({ name = "switch", kind = .Kw_Switch })
-	add({ name = "case", kind = .Kw_Case })
-	add({ name = "default", kind = .Kw_Default })
+	add({ name = "const", kind = .KW_Const })
+	add({ name = "uniform", kind = .KW_Uniform })
+	add({ name = "in", kind = .KW_In })
+	add({ name = "out", kind = .KW_Out })
+	add({ name = "inout", kind = .KW_Inout })
+	add({ name = "struct", kind = .KW_Struct })
+	add({ name = "if", kind = .KW_If })
+	add({ name = "else", kind = .KW_Else })
+	add({ name = "for", kind = .KW_For })
+	add({ name = "while", kind = .KW_While })
+	add({ name = "do", kind = .KW_Do })
+	add({ name = "return", kind = .KW_Return })
+	add({ name = "break", kind = .KW_Break })
+	add({ name = "continue", kind = .KW_Continue })
+	add({ name = "discard", kind = .KW_Discard })
+	add({ name = "true", kind = .KW_True })
+	add({ name = "false", kind = .KW_False })
+	add({ name = "layout", kind = .KW_Layout })
+	add({ name = "flat", kind = .KW_Flat })
+	add({ name = "smooth", kind = .KW_Smooth })
+	add({ name = "noperspective", kind = .KW_Noperspective })
+	add({ name = "precision", kind = .KW_Precision })
+	add({ name = "highp", kind = .KW_Highp })
+	add({ name = "mediump", kind = .KW_Mediump })
+	add({ name = "lowp", kind = .KW_Lowp })
+	add({ name = "switch", kind = .KW_Switch })
+	add({ name = "case", kind = .KW_Case })
+	add({ name = "default", kind = .KW_Default })
 	add({ name = "void", kind = .Ident, type = T_VOID })
 	add({ name = "bool", kind = .Ident, type = T_BOOL })
 	add({ name = "int", kind = .Ident, type = T_INT })
@@ -1304,10 +1304,10 @@ condition_primary :: proc(p: ^Condition_Parser) -> i64 {
 
 		return i64(value)
 
-	case .Kw_True:
+	case .KW_True:
 		return 1
 
-	case .Kw_False:
+	case .KW_False:
 		return 0
 
 	case .Not:

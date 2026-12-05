@@ -2,7 +2,7 @@
 #+private package
 package karl2d_shader_compiler
 
-Spv_Lvalue :: struct {
+SPV_Lvalue :: struct {
 	ptr: u32,
 	type: Type_Index,
 	storage: u32,
@@ -11,7 +11,7 @@ Spv_Lvalue :: struct {
 	swizzle: [4]u8,
 }
 
-spv_is_addressable :: proc(g: ^Spv, e: Expr_Index) -> bool {
+spv_is_addressable :: proc(g: ^SPV, e: Expr_Index) -> bool {
 	ex := g.pg.exprs[e]
 
 	#partial switch ex.kind {
@@ -28,7 +28,7 @@ spv_is_addressable :: proc(g: ^Spv, e: Expr_Index) -> bool {
 	return false
 }
 
-spv_lvalue :: proc(g: ^Spv, e: Expr_Index) -> Spv_Lvalue {
+spv_lvalue :: proc(g: ^SPV, e: Expr_Index) -> SPV_Lvalue {
 	pg := g.pg
 	ex := pg.exprs[e]
 
@@ -100,7 +100,7 @@ spv_lvalue :: proc(g: ^Spv, e: Expr_Index) -> Spv_Lvalue {
 	unreachable()
 }
 
-spv_swizzle :: proc(g: ^Spv, value: u32, scalar: Scalar, count: int, swizzle: [4]u8) -> u32 {
+spv_swizzle :: proc(g: ^SPV, value: u32, scalar: Scalar, count: int, swizzle: [4]u8) -> u32 {
 	if count == 1 {
 		return spv_value(g, 81, spv_type(g, type_vec(scalar, 1)), value, u32(swizzle[0]))
 	}
@@ -116,7 +116,7 @@ spv_swizzle :: proc(g: ^Spv, value: u32, scalar: Scalar, count: int, swizzle: [4
 	return spv_value(g, 79, spv_type(g, type_vec(scalar, count)), ..operands[:2 + count])
 }
 
-spv_load :: proc(g: ^Spv, lv: Spv_Lvalue) -> u32 {
+spv_load :: proc(g: ^SPV, lv: SPV_Lvalue) -> u32 {
 	pg := g.pg
 	stored_type := lv.bool_as_uint ? spv_uniform_type(g, lv.type) : lv.type
 	value := spv_value(g, 61, spv_type(g, stored_type), lv.ptr)
@@ -132,7 +132,7 @@ spv_load :: proc(g: ^Spv, lv: Spv_Lvalue) -> u32 {
 	return value
 }
 
-spv_store :: proc(g: ^Spv, lv: Spv_Lvalue, value: u32) {
+spv_store :: proc(g: ^SPV, lv: SPV_Lvalue, value: u32) {
 	pg := g.pg
 
 	if lv.swizzle_count == 0 {
@@ -165,7 +165,7 @@ spv_store :: proc(g: ^Spv, lv: Spv_Lvalue, value: u32) {
 	spv_code(g, 62, lv.ptr, spv_value(g, 79, type, ..operands[:2 + int(ty.size)]))
 }
 
-spv_splat :: proc(g: ^Spv, value: u32, from: Type_Index, to: Type_Index) -> u32 {
+spv_splat :: proc(g: ^SPV, value: u32, from: Type_Index, to: Type_Index) -> u32 {
 	pg := g.pg
 
 	if pg.types[from].kind != .Scalar || pg.types[to].kind != .Vector {
@@ -177,7 +177,7 @@ spv_splat :: proc(g: ^Spv, value: u32, from: Type_Index, to: Type_Index) -> u32 
 }
 
 spv_matrix_columns :: proc(
-	g: ^Spv,
+	g: ^SPV,
 	op: u32,
 	t: Type_Index,
 	ta: Type_Index,
@@ -213,7 +213,7 @@ spv_matrix_columns :: proc(
 	return spv_value(g, 80, spv_type(g, t), ..columns[:n])
 }
 
-spv_equal :: proc(g: ^Spv, t: Type_Index, a: u32, b: u32) -> u32 {
+spv_equal :: proc(g: ^SPV, t: Type_Index, a: u32, b: u32) -> u32 {
 	pg := g.pg
 	ty := pg.types[t]
 	bool_type := spv_type(g, T_BOOL)
@@ -271,7 +271,7 @@ spv_equal :: proc(g: ^Spv, t: Type_Index, a: u32, b: u32) -> u32 {
 	return spv_const(g, T_BOOL, 1)
 }
 
-spv_compare :: proc(g: ^Spv, op: Token_Kind, scalar: Scalar, type: u32, a: u32, b: u32) -> u32 {
+spv_compare :: proc(g: ^SPV, op: Token_Kind, scalar: Scalar, type: u32, a: u32, b: u32) -> u32 {
 	codes: [6]u32
 
 	switch scalar {
@@ -296,7 +296,7 @@ spv_compare :: proc(g: ^Spv, op: Token_Kind, scalar: Scalar, type: u32, a: u32, 
 }
 
 spv_binop :: proc(
-	g: ^Spv,
+	g: ^SPV,
 	op: Token_Kind,
 	t: Type_Index,
 	ta: Type_Index,
@@ -395,7 +395,7 @@ spv_binop :: proc(
 	return spv_value(g, code, type, spv_splat(g, a, ta, t), spv_splat(g, b, tb, t))
 }
 
-spv_convert :: proc(g: ^Spv, value: u32, from: Type_Index, to: Type_Index) -> u32 {
+spv_convert :: proc(g: ^SPV, value: u32, from: Type_Index, to: Type_Index) -> u32 {
 	pg := g.pg
 	fs := pg.types[from].scalar
 	ts := pg.types[to].scalar
@@ -432,7 +432,7 @@ spv_convert :: proc(g: ^Spv, value: u32, from: Type_Index, to: Type_Index) -> u3
 	return value
 }
 
-spv_flatten :: proc(g: ^Spv, value: u32, type: Type_Index, out: ^[16]u32, count: ^int) {
+spv_flatten :: proc(g: ^SPV, value: u32, type: Type_Index, out: ^[16]u32, count: ^int) {
 	pg := g.pg
 	ty := pg.types[type]
 
@@ -467,7 +467,7 @@ spv_flatten :: proc(g: ^Spv, value: u32, type: Type_Index, out: ^[16]u32, count:
 	}
 }
 
-spv_construct_expr :: proc(g: ^Spv, ex: Expr) -> u32 {
+spv_construct_expr :: proc(g: ^SPV, ex: Expr) -> u32 {
 	pg := g.pg
 	ty := pg.types[ex.type]
 	args := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
@@ -547,20 +547,20 @@ spv_construct_expr :: proc(g: ^Spv, ex: Expr) -> u32 {
 	return spv_value(g, 80, spv_type(g, ex.type), ..columns[:n])
 }
 
-spv_sampler_ptr :: proc(g: ^Spv, e: Expr_Index) -> u32 {
+spv_sampler_ptr :: proc(g: ^SPV, e: Expr_Index) -> u32 {
 	ex := g.pg.exprs[e]
 
 	assert(ex.kind == .Var)
 	return g.var_ids[ex.var]
 }
 
-spv_ext :: proc(g: ^Spv, type: u32, inst: u32, args: ..u32) -> u32 {
+spv_ext :: proc(g: ^SPV, type: u32, inst: u32, args: ..u32) -> u32 {
 	operands := [5]u32 { g.ext_glsl, inst, 0, 0, 0 }
 	copy(operands[2:], args)
 	return spv_value(g, 12, type, ..operands[:2 + len(args)])
 }
 
-spv_builtin :: proc(g: ^Spv, ex: Expr) -> u32 {
+spv_builtin :: proc(g: ^SPV, ex: Expr) -> u32 {
 	pg := g.pg
 	arg_exprs := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
 	type := spv_type(g, ex.type)
@@ -569,7 +569,7 @@ spv_builtin :: proc(g: ^Spv, ex: Expr) -> u32 {
 	first := 0
 
 	#partial switch ex.builtin {
-	case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size:
+	case .Texture, .Texture_LOD, .Texture_Grad, .Texel_Fetch, .Texture_Size:
 		first = 1
 	}
 
@@ -707,7 +707,7 @@ spv_builtin :: proc(g: ^Spv, ex: Expr) -> u32 {
 	case .Fwidth:
 		return spv_value(g, 209, type, a[0])
 
-	case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size:
+	case .Texture, .Texture_LOD, .Texture_Grad, .Texel_Fetch, .Texture_Size:
 		sampled := spv_value(g, 61, spv_type(g, T_SAMPLER_2D), spv_sampler_ptr(g, arg_exprs[0]))
 
 		#partial switch ex.builtin {
@@ -722,7 +722,7 @@ spv_builtin :: proc(g: ^Spv, ex: Expr) -> u32 {
 
 			return spv_value(g, 87, type, sampled, a[1])
 
-		case .Texture_Lod:
+		case .Texture_LOD:
 			return spv_value(g, 88, type, sampled, a[1], 2, a[2])
 
 		case .Texture_Grad:
@@ -742,7 +742,7 @@ spv_builtin :: proc(g: ^Spv, ex: Expr) -> u32 {
 	return spv_ext(g, type, simple, ..a[:len(arg_exprs)])
 }
 
-spv_expr :: proc(g: ^Spv, e: Expr_Index) -> u32 {
+spv_expr :: proc(g: ^SPV, e: Expr_Index) -> u32 {
 	pg := g.pg
 	ex := pg.exprs[e]
 	type := spv_type(g, ex.type)
@@ -916,7 +916,7 @@ spv_expr :: proc(g: ^Spv, e: Expr_Index) -> u32 {
 		f := pg.funcs[ex.func]
 		args := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
 		words := make([]u32, len(args) + 1, pg.temp_allocator)
-		lvalues := make([]Spv_Lvalue, len(args), pg.temp_allocator)
+		lvalues := make([]SPV_Lvalue, len(args), pg.temp_allocator)
 
 		for arg, arg_idx in args {
 			param := pg.vars[f.params[arg_idx]]

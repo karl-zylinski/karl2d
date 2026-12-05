@@ -2,7 +2,7 @@
 #+private package
 package karl2d_shader_compiler
 
-dx_keep :: proc(g: ^Dx, v: Dx_Value, later: Expr_Index) -> Dx_Value {
+dx_keep :: proc(g: ^DX, v: DX_Value, later: Expr_Index) -> DX_Value {
 	if v.space == .Imm || expr_is_pure(g.pg, later) {
 		return v
 	}
@@ -12,7 +12,7 @@ dx_keep :: proc(g: ^Dx, v: Dx_Value, later: Expr_Index) -> Dx_Value {
 	return t
 }
 
-dx_imul :: proc(g: ^Dx, d: Dx_Value, a: Dx_Value, b: Dx_Value) {
+dx_imul :: proc(g: ^DX, d: DX_Value, a: DX_Value, b: DX_Value) {
 	start := len(g.code)
 	append(&g.code, DX_IMUL, 0x0000d000)
 	dx_dst(g, d)
@@ -22,13 +22,13 @@ dx_imul :: proc(g: ^Dx, d: Dx_Value, a: Dx_Value, b: Dx_Value) {
 }
 
 dx_compare :: proc(
-	g: ^Dx,
+	g: ^DX,
 	op: Token_Kind,
 	scalar: Scalar,
 	t: Type_Index,
-	a: Dx_Value,
-	b: Dx_Value,
-) -> Dx_Value {
+	a: DX_Value,
+	b: DX_Value,
+) -> DX_Value {
 	if op == .Eq_Eq {
 		return dx_new(g, scalar == .Float ? DX_EQ : DX_IEQ, t, a, b)
 	}
@@ -54,7 +54,7 @@ dx_compare :: proc(
 	return dx_new(g, code, t, a, b)
 }
 
-dx_index_register :: proc(g: ^Dx, index: Dx_Value, scale: u32, base: Dx_Value) -> u32 {
+dx_index_register :: proc(g: ^DX, index: DX_Value, scale: u32, base: DX_Value) -> u32 {
 	t := dx_temp(g, T_INT)
 
 	if scale == 1 {
@@ -64,7 +64,7 @@ dx_index_register :: proc(g: ^Dx, index: Dx_Value, scale: u32, base: Dx_Value) -
 	}
 
 	if base.has_dyn {
-		previous := Dx_Value {
+		previous := DX_Value {
 			space = .Temp,
 			reg = base.dyn_reg,
 			count = 1,
@@ -77,7 +77,7 @@ dx_index_register :: proc(g: ^Dx, index: Dx_Value, scale: u32, base: Dx_Value) -
 	return t.reg
 }
 
-dx_place :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
+dx_place :: proc(g: ^DX, e: Expr_Index) -> DX_Value {
 	pg := g.pg
 	ex := pg.exprs[e]
 
@@ -148,7 +148,7 @@ dx_place :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 	return dx_expr(g, e)
 }
 
-dx_convert :: proc(g: ^Dx, v: Dx_Value, from: Type_Index, to: Type_Index) -> Dx_Value {
+dx_convert :: proc(g: ^DX, v: DX_Value, from: Type_Index, to: Type_Index) -> DX_Value {
 	pg := g.pg
 	fs := pg.types[from].scalar
 	ts := pg.types[to].scalar
@@ -196,11 +196,11 @@ dx_convert :: proc(g: ^Dx, v: Dx_Value, from: Type_Index, to: Type_Index) -> Dx_
 	return r
 }
 
-dx_column :: proc(m: Dx_Value, k: int, n: int) -> Dx_Value {
+dx_column :: proc(m: DX_Value, k: int, n: int) -> DX_Value {
 	return dx_reg_at(m, u32(k), n, type_vec(.Float, n))
 }
 
-dx_div_int :: proc(g: ^Dx, t: Type_Index, a: Dx_Value, b: Dx_Value, remainder: bool) -> Dx_Value {
+dx_div_int :: proc(g: ^DX, t: Type_Index, a: DX_Value, b: DX_Value, remainder: bool) -> DX_Value {
 	pg := g.pg
 	unsigned := retype(pg, t, .Uint)
 	abs_a := a
@@ -232,7 +232,7 @@ dx_div_int :: proc(g: ^Dx, t: Type_Index, a: Dx_Value, b: Dx_Value, remainder: b
 		return result
 	}
 
-	sign: Dx_Value
+	sign: DX_Value
 
 	if remainder {
 		sign = dx_new(g, DX_AND, t, a, dx_imm_u(0x80000000))
@@ -245,7 +245,7 @@ dx_div_int :: proc(g: ^Dx, t: Type_Index, a: Dx_Value, b: Dx_Value, remainder: b
 	return dx_new(g, DX_MOVC, t, sign, negated, result)
 }
 
-dx_matrix_times_vector :: proc(g: ^Dx, m: Dx_Value, v: Dx_Value, n: int) -> Dx_Value {
+dx_matrix_times_vector :: proc(g: ^DX, m: DX_Value, v: DX_Value, n: int) -> DX_Value {
 	t := type_vec(.Float, n)
 	result := dx_temp(g, t)
 
@@ -263,7 +263,7 @@ dx_matrix_times_vector :: proc(g: ^Dx, m: Dx_Value, v: Dx_Value, n: int) -> Dx_V
 	return result
 }
 
-dx_dot :: proc(g: ^Dx, a: Dx_Value, b: Dx_Value, n: int) -> Dx_Value {
+dx_dot :: proc(g: ^DX, a: DX_Value, b: DX_Value, n: int) -> DX_Value {
 	result := dx_temp(g, T_FLOAT)
 
 	if n == 1 {
@@ -280,7 +280,7 @@ dx_dot :: proc(g: ^Dx, a: Dx_Value, b: Dx_Value, n: int) -> Dx_Value {
 	return result
 }
 
-dx_equal :: proc(g: ^Dx, t: Type_Index, a: Dx_Value, b: Dx_Value) -> Dx_Value {
+dx_equal :: proc(g: ^DX, t: Type_Index, a: DX_Value, b: DX_Value) -> DX_Value {
 	pg := g.pg
 	ty := pg.types[t]
 
@@ -293,7 +293,7 @@ dx_equal :: proc(g: ^Dx, t: Type_Index, a: Dx_Value, b: Dx_Value) -> Dx_Value {
 		count := ty.kind == .Matrix ? int(ty.size) : ty.kind == .Array ? int(ty.len) : len(
 			ty.fields,
 		)
-		result: Dx_Value
+		result: DX_Value
 		stride := 16
 
 		if ty.kind == .Array {
@@ -338,14 +338,14 @@ dx_equal :: proc(g: ^Dx, t: Type_Index, a: Dx_Value, b: Dx_Value) -> Dx_Value {
 }
 
 dx_binop :: proc(
-	g: ^Dx,
+	g: ^DX,
 	op: Token_Kind,
 	t: Type_Index,
 	ta: Type_Index,
 	tb: Type_Index,
-	a: Dx_Value,
-	b: Dx_Value,
-) -> Dx_Value {
+	a: DX_Value,
+	b: DX_Value,
+) -> DX_Value {
 	pg := g.pg
 	result := pg.types[t]
 	at := pg.types[ta]
@@ -474,7 +474,7 @@ dx_binop :: proc(
 	return a
 }
 
-dx_construct :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
+dx_construct :: proc(g: ^DX, ex: Expr) -> DX_Value {
 	pg := g.pg
 	ty := pg.types[ex.type]
 	args := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
@@ -517,7 +517,7 @@ dx_construct :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 		}
 
 		if literals && (len(args) == 1 || len(args) == int(ty.size)) {
-			imm := Dx_Value {
+			imm := DX_Value {
 				space = .Imm,
 				count = ty.size,
 				swizzle = { 0, 1, 2, 3 },
@@ -660,11 +660,11 @@ dx_construct :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	return out
 }
 
-dx_element :: proc(g: ^Dx, m: Dx_Value, col: int, row: int, n: int) -> Dx_Value {
+dx_element :: proc(g: ^DX, m: DX_Value, col: int, row: int, n: int) -> DX_Value {
 	return dx_swizzle(g, dx_column(m, col, n), { u8(row) })
 }
 
-dx_determinant :: proc(g: ^Dx, m: Dx_Value, n: int, rows: []int, cols: []int) -> Dx_Value {
+dx_determinant :: proc(g: ^DX, m: DX_Value, n: int, rows: []int, cols: []int) -> DX_Value {
 	size := len(rows)
 
 	if size == 1 {
@@ -710,7 +710,7 @@ dx_determinant :: proc(g: ^Dx, m: Dx_Value, n: int, rows: []int, cols: []int) ->
 	return result
 }
 
-dx_inverse :: proc(g: ^Dx, m: Dx_Value, n: int, t: Type_Index) -> Dx_Value {
+dx_inverse :: proc(g: ^DX, m: DX_Value, n: int, t: Type_Index) -> DX_Value {
 	all := [4]int { 0, 1, 2, 3 }
 	out := dx_temp(g, t)
 	det := dx_determinant(g, m, n, all[:n], all[:n])
@@ -759,7 +759,7 @@ dx_inverse :: proc(g: ^Dx, m: Dx_Value, n: int, t: Type_Index) -> Dx_Value {
 	return out
 }
 
-dx_atan :: proc(g: ^Dx, t: Type_Index, y: Dx_Value, x: Dx_Value, two_args: bool) -> Dx_Value {
+dx_atan :: proc(g: ^DX, t: Type_Index, y: DX_Value, x: DX_Value, two_args: bool) -> DX_Value {
 	bool_type := retype(g.pg, t, .Bool)
 	abs_x := dx_abs(x)
 	abs_y := two_args ? dx_abs(y) : dx_imm_f(1)
@@ -774,7 +774,7 @@ dx_atan :: proc(g: ^Dx, t: Type_Index, y: Dx_Value, x: Dx_Value, two_args: bool)
 	dx_ins(g, DX_MAD, s, s, z, dx_imm_f(0.999866))
 	dx_ins(g, DX_MUL, z, s, r)
 	dx_ins(g, DX_MAD, z, z, dx_imm_f(-2), dx_imm_f(1.57079637))
-	w: Dx_Value
+	w: DX_Value
 
 	if two_args {
 		w = dx_new(g, DX_LT, bool_type, abs_x, abs_y)
@@ -802,7 +802,7 @@ dx_atan :: proc(g: ^Dx, t: Type_Index, y: Dx_Value, x: Dx_Value, two_args: bool)
 	return dx_new(g, DX_MOVC, t, a, dx_neg(g, r), r)
 }
 
-dx_acos :: proc(g: ^Dx, t: Type_Index, x: Dx_Value) -> Dx_Value {
+dx_acos :: proc(g: ^DX, t: Type_Index, x: DX_Value) -> DX_Value {
 	bool_type := retype(g.pg, t, .Bool)
 	abs_x := dx_abs(x)
 	r := dx_new(g, DX_MAD, t, abs_x, dx_imm_f(-0.0187293), dx_imm_f(0.0742610))
@@ -819,13 +819,13 @@ dx_acos :: proc(g: ^Dx, t: Type_Index, x: Dx_Value) -> Dx_Value {
 }
 
 dx_sample :: proc(
-	g: ^Dx,
+	g: ^DX,
 	opcode: u32,
-	texture: Dx_Value,
-	coord: Dx_Value,
-	extra: Dx_Value,
+	texture: DX_Value,
+	coord: DX_Value,
+	extra: DX_Value,
 	has_extra: bool,
-) -> Dx_Value {
+) -> DX_Value {
 	out := dx_temp(g, T_VEC4)
 	g.textures_used += { int(texture.reg) }
 	start := len(g.code)
@@ -842,10 +842,10 @@ dx_sample :: proc(
 	return out
 }
 
-dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
+dx_builtin :: proc(g: ^DX, ex: Expr) -> DX_Value {
 	pg := g.pg
 	arg_exprs := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
-	a: [4]Dx_Value
+	a: [4]DX_Value
 	at: [4]Type_Index
 
 	for arg, i in arg_exprs {
@@ -868,7 +868,7 @@ dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	return dx_builtin_op(g, ex, a, at)
 }
 
-dx_builtin_op :: proc(g: ^Dx, ex: Expr, a: [4]Dx_Value, at: [4]Type_Index) -> Dx_Value {
+dx_builtin_op :: proc(g: ^DX, ex: Expr, a: [4]DX_Value, at: [4]Type_Index) -> DX_Value {
 	pg := g.pg
 	arg_exprs := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
 	t := ex.type
@@ -1261,7 +1261,7 @@ dx_builtin_op :: proc(g: ^Dx, ex: Expr, a: [4]Dx_Value, at: [4]Type_Index) -> Dx
 
 		return dx_sample(g, DX_SAMPLE, a[0], a[1], {}, false)
 
-	case .Texture_Lod:
+	case .Texture_LOD:
 		return dx_sample(g, DX_SAMPLE_L, a[0], a[1], a[2], true)
 
 	case .Texture_Grad:
@@ -1318,7 +1318,7 @@ dx_builtin_op :: proc(g: ^Dx, ex: Expr, a: [4]Dx_Value, at: [4]Type_Index) -> Dx
 	return a[0]
 }
 
-dx_assign :: proc(g: ^Dx, ex: Expr, is_statement: bool, fresh_from: u32) -> Dx_Value {
+dx_assign :: proc(g: ^DX, ex: Expr, is_statement: bool, fresh_from: u32) -> DX_Value {
 	pg := g.pg
 	loc := dx_place(g, ex.a)
 	value := dx_expr(g, ex.b)
@@ -1337,7 +1337,7 @@ dx_assign :: proc(g: ^Dx, ex: Expr, is_statement: bool, fresh_from: u32) -> Dx_V
 	return value
 }
 
-dx_expr :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
+dx_expr :: proc(g: ^DX, e: Expr_Index) -> DX_Value {
 	pg := g.pg
 	ex := pg.exprs[e]
 

@@ -209,12 +209,12 @@ parse :: proc(
 		case .Semicolon:
 			advance(ps)
 
-		case .Kw_Precision:
+		case .KW_Precision:
 			for peek(ps) != .Semicolon && peek(ps) != .EOF {
 				advance(ps)
 			}
 
-		case .Kw_Struct:
+		case .KW_Struct:
 			index := parse_struct(ps)
 			append(&ps.ast.items, Ast_Item { kind = .Struct, index = index })
 
@@ -376,14 +376,14 @@ parse_qualifiers :: proc(ps: ^Parser) -> Ast_Qualifiers {
 		tok := ps.tokens[ps.tok]
 
 		#partial switch tok.kind {
-		case .Kw_Const: q.is_const = true
-		case .Kw_Uniform: q.is_uniform = true
-		case .Kw_In: q.is_in = true
-		case .Kw_Out: q.is_out = true
-		case .Kw_Inout: q.is_inout = true
-		case .Kw_Flat: q.interpolation = .Flat
-		case .Kw_Smooth: q.interpolation = .Smooth
-		case .Kw_Noperspective:
+		case .KW_Const: q.is_const = true
+		case .KW_Uniform: q.is_uniform = true
+		case .KW_In: q.is_in = true
+		case .KW_Out: q.is_out = true
+		case .KW_Inout: q.is_inout = true
+		case .KW_Flat: q.interpolation = .Flat
+		case .KW_Smooth: q.interpolation = .Smooth
+		case .KW_Noperspective:
 			parse_error(
 				ps,
 				tok.pos,
@@ -393,9 +393,9 @@ parse_qualifiers :: proc(ps: ^Parser) -> Ast_Qualifiers {
 				"in the vertex shader and by gl_FragCoord.w in the fragment shader",
 			)
 			return q
-		case .Kw_Highp, .Kw_Mediump, .Kw_Lowp:
+		case .KW_Highp, .KW_Mediump, .KW_Lowp:
 
-		case .Kw_Layout:
+		case .KW_Layout:
 			advance(ps)
 			expect(ps, .LParen, "'('")
 
@@ -679,7 +679,7 @@ parse_block :: proc(ps: ^Parser, new_scope: bool) -> Ast_Stmt_Index {
 
 is_declaration_start :: proc(ps: ^Parser) -> bool {
 	#partial switch peek(ps) {
-	case .Kw_Const, .Kw_Highp, .Kw_Mediump, .Kw_Lowp:
+	case .KW_Const, .KW_Highp, .KW_Mediump, .KW_Lowp:
 		return true
 
 	case .Ident:
@@ -769,7 +769,7 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 	case .LBrace:
 		return parse_block(ps, true)
 
-	case .Kw_If:
+	case .KW_If:
 		advance(ps)
 		expect(ps, .LParen, "'('")
 		cond := parse_expr(ps)
@@ -777,7 +777,7 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 		body := parse_statement(ps)
 		else_body: Ast_Stmt_Index
 
-		if accept(ps, .Kw_Else) {
+		if accept(ps, .KW_Else) {
 			else_body = parse_statement(ps)
 		}
 
@@ -786,7 +786,7 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 			Ast_Stmt { kind = .If, tok = tok, expr = cond, body = body, else_body = else_body },
 		)
 
-	case .Kw_For:
+	case .KW_For:
 		advance(ps)
 		expect(ps, .LParen, "'('")
 		init: Ast_Stmt_Index
@@ -833,7 +833,7 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 			},
 		)
 
-	case .Kw_While:
+	case .KW_While:
 		advance(ps)
 		expect(ps, .LParen, "'('")
 		cond := parse_expr(ps)
@@ -841,17 +841,17 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 		body := parse_statement(ps)
 		return new_ast_stmt(ps, Ast_Stmt { kind = .While, tok = tok, expr = cond, body = body })
 
-	case .Kw_Do:
+	case .KW_Do:
 		advance(ps)
 		body := parse_statement(ps)
-		expect(ps, .Kw_While, "'while'")
+		expect(ps, .KW_While, "'while'")
 		expect(ps, .LParen, "'('")
 		cond := parse_expr(ps)
 		expect(ps, .RParen, "')'")
 		expect(ps, .Semicolon, "';'")
 		return new_ast_stmt(ps, Ast_Stmt { kind = .Do_While, tok = tok, expr = cond, body = body })
 
-	case .Kw_Return:
+	case .KW_Return:
 		advance(ps)
 		value: Ast_Expr_Index
 
@@ -862,18 +862,18 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 		expect(ps, .Semicolon, "';'")
 		return new_ast_stmt(ps, Ast_Stmt { kind = .Return, tok = tok, expr = value })
 
-	case .Kw_Break, .Kw_Continue:
+	case .KW_Break, .KW_Continue:
 		advance(ps)
 		expect(ps, .Semicolon, "';'")
-		kind := tok.kind == .Kw_Break ? Ast_Stmt_Kind.Break : Ast_Stmt_Kind.Continue
+		kind := tok.kind == .KW_Break ? Ast_Stmt_Kind.Break : Ast_Stmt_Kind.Continue
 		return new_ast_stmt(ps, Ast_Stmt { kind = kind, tok = tok })
 
-	case .Kw_Discard:
+	case .KW_Discard:
 		advance(ps)
 		expect(ps, .Semicolon, "';'")
 		return new_ast_stmt(ps, Ast_Stmt { kind = .Discard, tok = tok })
 
-	case .Kw_Switch:
+	case .KW_Switch:
 		advance(ps)
 		expect(ps, .LParen, "'('")
 		selector := parse_expr(ps)
@@ -892,12 +892,12 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 			label := ps.tokens[ps.tok]
 			s: Ast_Stmt_Index
 
-			if label.kind == .Kw_Case {
+			if label.kind == .KW_Case {
 				advance(ps)
 				value := parse_ternary(ps)
 				expect(ps, .Colon, "':'")
 				s = new_ast_stmt(ps, Ast_Stmt { kind = .Case, tok = label, expr = value })
-			} else if label.kind == .Kw_Default {
+			} else if label.kind == .KW_Default {
 				advance(ps)
 				expect(ps, .Colon, "':'")
 
@@ -940,11 +940,11 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 			Ast_Stmt { kind = .Switch, tok = tok, expr = selector, first = first },
 		)
 
-	case .Kw_Case, .Kw_Default:
+	case .KW_Case, .KW_Default:
 		parse_error(ps, tok.pos, "'%s' can only be used inside a switch", tok.text)
 		return 0
 
-	case .Kw_Struct:
+	case .KW_Struct:
 		return new_ast_stmt(ps, Ast_Stmt { kind = .Struct, tok = tok, index = parse_struct(ps) })
 	}
 
@@ -1214,10 +1214,10 @@ parse_primary :: proc(ps: ^Parser) -> Ast_Expr_Index {
 			Ast_Expr { kind = .Float_Literal, tok = tok, fval = f64(f32(value)) },
 		)
 
-	case .Kw_True:
+	case .KW_True:
 		return new_ast_expr(ps, Ast_Expr { kind = .Bool_Literal, tok = tok, ival = 1 })
 
-	case .Kw_False:
+	case .KW_False:
 		return new_ast_expr(ps, Ast_Expr { kind = .Bool_Literal, tok = tok, ival = 0 })
 
 	case .LParen:

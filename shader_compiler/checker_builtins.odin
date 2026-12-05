@@ -60,7 +60,7 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 		min_args = 2
 		max_args = 2
 
-	case .Clamp, .Mix, .Smoothstep, .Refract, .Texture_Lod, .Texel_Fetch:
+	case .Clamp, .Mix, .Smoothstep, .Refract, .Texture_LOD, .Texel_Fetch:
 		min_args = 3
 		max_args = 3
 
@@ -254,7 +254,7 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 
 		return T_BOOL
 
-	case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size:
+	case .Texture, .Texture_LOD, .Texture_Grad, .Texel_Fetch, .Texture_Size:
 		if pg.exprs[args[0]].type != T_SAMPLER_2D {
 			check_error(ch, tok.pos, "The first argument of '%s' must be a sampler2D", tok.text)
 			return T_NONE

@@ -14,24 +14,24 @@ SPV_STORAGE_FUNCTION :: 7
 SPV_CONSTANTS_BINDING :: 0
 SPV_FIRST_TEXTURE_BINDING :: 1
 
-Spv_Ptr_Type :: struct {
+SPV_Ptr_Type :: struct {
 	pointee: u32,
 	storage: u32,
 	id: u32,
 }
 
-Spv_Const :: struct {
+SPV_Const :: struct {
 	type: u32,
 	value: u32,
 	id: u32,
 }
 
-Spv_Fn_Type :: struct {
+SPV_Fn_Type :: struct {
 	words: []u32,
 	id: u32,
 }
 
-Spv :: struct {
+SPV :: struct {
 	pg: ^Program,
 	stage: Shader_Stage,
 	next_id: u32,
@@ -44,10 +44,10 @@ Spv :: struct {
 	interface: [dynamic]u32,
 	ext_glsl: u32,
 	type_ids: []u32,
-	ptr_types: [dynamic]Spv_Ptr_Type,
-	consts: [dynamic]Spv_Const,
-	composite_consts: [dynamic]Spv_Const,
-	fn_types: [dynamic]Spv_Fn_Type,
+	ptr_types: [dynamic]SPV_Ptr_Type,
+	consts: [dynamic]SPV_Const,
+	composite_consts: [dynamic]SPV_Const,
+	fn_types: [dynamic]SPV_Fn_Type,
 	var_ids: []u32,
 	var_storage: []u32,
 	var_member: []i32,
@@ -66,7 +66,7 @@ Spv :: struct {
 	uses_frag_depth: bool,
 }
 
-spv_id :: proc(g: ^Spv) -> u32 {
+spv_id :: proc(g: ^SPV) -> u32 {
 	id := g.next_id
 	g.next_id += 1
 	return id
@@ -94,23 +94,23 @@ spv_op_string :: proc(
 	append(buf, ..after)
 }
 
-spv_name :: proc(g: ^Spv, id: u32, name: string) {
+spv_name :: proc(g: ^SPV, id: u32, name: string) {
 	spv_op_string(&g.debug, 5, { id }, name)
 }
 
-spv_decorate :: proc(g: ^Spv, id: u32, decoration: u32, values: ..u32) {
+spv_decorate :: proc(g: ^SPV, id: u32, decoration: u32, values: ..u32) {
 	append(&g.annotations, u32(len(values) + 3) << 16 | 71, id, decoration)
 	append(&g.annotations, ..values)
 }
 
-spv_label :: proc(g: ^Spv, id: u32) {
+spv_label :: proc(g: ^SPV, id: u32) {
 	spv_op(&g.body, 248, id)
 	g.cur_label = id
 	g.terminated = false
 	g.line = 0
 }
 
-spv_code :: proc(g: ^Spv, opcode: u32, operands: ..u32) {
+spv_code :: proc(g: ^SPV, opcode: u32, operands: ..u32) {
 	if g.terminated {
 		spv_label(g, spv_id(g))
 	}
@@ -118,7 +118,7 @@ spv_code :: proc(g: ^Spv, opcode: u32, operands: ..u32) {
 	spv_op(&g.body, opcode, ..operands)
 }
 
-spv_value :: proc(g: ^Spv, opcode: u32, type: u32, operands: ..u32) -> u32 {
+spv_value :: proc(g: ^SPV, opcode: u32, type: u32, operands: ..u32) -> u32 {
 	if g.terminated {
 		spv_label(g, spv_id(g))
 	}
@@ -129,7 +129,7 @@ spv_value :: proc(g: ^Spv, opcode: u32, type: u32, operands: ..u32) -> u32 {
 	return id
 }
 
-spv_branch :: proc(g: ^Spv, target: u32) {
+spv_branch :: proc(g: ^SPV, target: u32) {
 	if g.terminated {
 		return
 	}
@@ -138,7 +138,7 @@ spv_branch :: proc(g: ^Spv, target: u32) {
 	g.terminated = true
 }
 
-spv_type :: proc(g: ^Spv, t: Type_Index) -> u32 {
+spv_type :: proc(g: ^SPV, t: Type_Index) -> u32 {
 	if g.type_ids[t] != 0 {
 		return g.type_ids[t]
 	}
@@ -212,7 +212,7 @@ spv_type :: proc(g: ^Spv, t: Type_Index) -> u32 {
 	return id
 }
 
-spv_member_layout :: proc(g: ^Spv, struct_id: u32, member: int, type: Type_Index, offset: int) {
+spv_member_layout :: proc(g: ^SPV, struct_id: u32, member: int, type: Type_Index, offset: int) {
 	spv_op(&g.annotations, 72, struct_id, u32(member), 35, u32(offset))
 	ty := g.pg.types[type]
 
@@ -226,7 +226,7 @@ spv_member_layout :: proc(g: ^Spv, struct_id: u32, member: int, type: Type_Index
 	}
 }
 
-spv_ptr_type :: proc(g: ^Spv, pointee: u32, storage: u32) -> u32 {
+spv_ptr_type :: proc(g: ^SPV, pointee: u32, storage: u32) -> u32 {
 	for p in g.ptr_types {
 		if p.pointee == pointee && p.storage == storage {
 			return p.id
@@ -235,11 +235,11 @@ spv_ptr_type :: proc(g: ^Spv, pointee: u32, storage: u32) -> u32 {
 
 	id := spv_id(g)
 	spv_op(&g.globals, 32, id, storage, pointee)
-	append(&g.ptr_types, Spv_Ptr_Type { pointee, storage, id })
+	append(&g.ptr_types, SPV_Ptr_Type { pointee, storage, id })
 	return id
 }
 
-spv_const :: proc(g: ^Spv, t: Type_Index, value: u32) -> u32 {
+spv_const :: proc(g: ^SPV, t: Type_Index, value: u32) -> u32 {
 	type := spv_type(g, t)
 
 	for k in g.consts {
@@ -256,11 +256,11 @@ spv_const :: proc(g: ^Spv, t: Type_Index, value: u32) -> u32 {
 		spv_op(&g.globals, 43, type, id, value)
 	}
 
-	append(&g.consts, Spv_Const { type, value, id })
+	append(&g.consts, SPV_Const { type, value, id })
 	return id
 }
 
-spv_const_splat :: proc(g: ^Spv, t: Type_Index, value: u32) -> u32 {
+spv_const_splat :: proc(g: ^SPV, t: Type_Index, value: u32) -> u32 {
 	ty := g.pg.types[t]
 	scalar := spv_const(g, type_vec(ty.scalar, 1), value)
 
@@ -280,11 +280,11 @@ spv_const_splat :: proc(g: ^Spv, t: Type_Index, value: u32) -> u32 {
 	words := [6]u32 { type, id, scalar, scalar, scalar, scalar }
 	spv_op(&g.globals, 44, ..words[:2 + int(ty.size)])
 
-	append(&g.composite_consts, Spv_Const { type, scalar, id })
+	append(&g.composite_consts, SPV_Const { type, scalar, id })
 	return id
 }
 
-spv_one :: proc(g: ^Spv, t: Type_Index) -> u32 {
+spv_one :: proc(g: ^SPV, t: Type_Index) -> u32 {
 	if g.pg.types[t].scalar == .Float {
 		return spv_const_splat(g, t, transmute(u32)f32(1))
 	}
@@ -292,11 +292,11 @@ spv_one :: proc(g: ^Spv, t: Type_Index) -> u32 {
 	return spv_const_splat(g, t, 1)
 }
 
-spv_zero :: proc(g: ^Spv, t: Type_Index) -> u32 {
+spv_zero :: proc(g: ^SPV, t: Type_Index) -> u32 {
 	return spv_const_splat(g, t, 0)
 }
 
-spv_uniform_type :: proc(g: ^Spv, t: Type_Index) -> Type_Index {
+spv_uniform_type :: proc(g: ^SPV, t: Type_Index) -> Type_Index {
 	if g.pg.types[t].scalar == .Bool {
 		return retype(g.pg, t, .Uint)
 	}
@@ -304,7 +304,7 @@ spv_uniform_type :: proc(g: ^Spv, t: Type_Index) -> Type_Index {
 	return t
 }
 
-spv_local :: proc(g: ^Spv, t: Type_Index) -> u32 {
+spv_local :: proc(g: ^SPV, t: Type_Index) -> u32 {
 	id := spv_id(g)
 	spv_op(
 		&g.fn_vars,
@@ -316,7 +316,7 @@ spv_local :: proc(g: ^Spv, t: Type_Index) -> u32 {
 	return id
 }
 
-spv_global :: proc(g: ^Spv, v: Var_Index, storage: u32) -> u32 {
+spv_global :: proc(g: ^SPV, v: Var_Index, storage: u32) -> u32 {
 	var := g.pg.vars[v]
 	id := spv_id(g)
 	spv_op(&g.globals, 59, spv_ptr_type(g, spv_type(g, var.type), storage), id, storage)
@@ -331,7 +331,7 @@ spv_global :: proc(g: ^Spv, v: Var_Index, storage: u32) -> u32 {
 	return id
 }
 
-spv_line :: proc(g: ^Spv, pos: Pos) {
+spv_line :: proc(g: ^SPV, pos: Pos) {
 	if pos.line <= 0 {
 		return
 	}
@@ -349,7 +349,7 @@ spv_line :: proc(g: ^Spv, pos: Pos) {
 	spv_op(&g.body, 8, g.file_ids[pos.file], u32(pos.line), 0)
 }
 
-spv_fn_type :: proc(g: ^Spv, f: Func) -> u32 {
+spv_fn_type :: proc(g: ^SPV, f: Func) -> u32 {
 	pg := g.pg
 	words := make([]u32, len(f.params) + 1, pg.temp_allocator)
 	words[0] = spv_type(g, f.return_type)
@@ -376,11 +376,11 @@ spv_fn_type :: proc(g: ^Spv, f: Func) -> u32 {
 	id := spv_id(g)
 	append(&g.globals, u32(len(words) + 2) << 16 | 33, id)
 	append(&g.globals, ..words)
-	append(&g.fn_types, Spv_Fn_Type { words, id })
+	append(&g.fn_types, SPV_Fn_Type { words, id })
 	return id
 }
 
-spv_stmts :: proc(g: ^Spv, first: Stmt_Index) {
+spv_stmts :: proc(g: ^SPV, first: Stmt_Index) {
 	pg := g.pg
 	s := first
 
@@ -573,7 +573,7 @@ spv_stmts :: proc(g: ^Spv, first: Stmt_Index) {
 	}
 }
 
-spv_function :: proc(g: ^Spv, fi: Func_Index) {
+spv_function :: proc(g: ^SPV, fi: Func_Index) {
 	pg := g.pg
 	f := pg.funcs[fi]
 	fn_type := spv_fn_type(g, f)
@@ -651,7 +651,7 @@ spv_function :: proc(g: ^Spv, fi: Func_Index) {
 }
 
 emit_spirv :: proc(pg: ^Program, stage: Shader_Stage) -> []u8 {
-	g := &Spv {
+	g := &SPV {
 		pg = pg,
 		stage = stage,
 		next_id = 1,
@@ -671,10 +671,10 @@ emit_spirv :: proc(pg: ^Program, stage: Shader_Stage) -> []u8 {
 	g.fn_vars = make([dynamic]u32, pg.temp_allocator)
 	g.body = make([dynamic]u32, pg.temp_allocator)
 	g.interface = make([dynamic]u32, pg.temp_allocator)
-	g.ptr_types = make([dynamic]Spv_Ptr_Type, pg.temp_allocator)
-	g.consts = make([dynamic]Spv_Const, pg.temp_allocator)
-	g.composite_consts = make([dynamic]Spv_Const, pg.temp_allocator)
-	g.fn_types = make([dynamic]Spv_Fn_Type, pg.temp_allocator)
+	g.ptr_types = make([dynamic]SPV_Ptr_Type, pg.temp_allocator)
+	g.consts = make([dynamic]SPV_Const, pg.temp_allocator)
+	g.composite_consts = make([dynamic]SPV_Const, pg.temp_allocator)
+	g.fn_types = make([dynamic]SPV_Fn_Type, pg.temp_allocator)
 	g.loop_merges = make([dynamic]u32, pg.temp_allocator)
 	g.loop_continues = make([dynamic]u32, pg.temp_allocator)
 	g.ext_glsl = spv_id(g)

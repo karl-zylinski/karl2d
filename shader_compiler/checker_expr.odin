@@ -1675,7 +1675,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	mode := all_constant ? Operand_Mode.Constant : Operand_Mode.Value
 
 	#partial switch builtin {
-	case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size, .DFdx, .DFdy,
+	case .Texture, .Texture_LOD, .Texture_Grad, .Texel_Fetch, .Texture_Size, .DFdx, .DFdy,
 	     .Fwidth:
 		mode = .Value
 	}
