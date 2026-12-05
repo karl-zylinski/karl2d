@@ -6994,7 +6994,7 @@ load_shader :: proc(
 		log.error("Failed loading shader")
 
 		err := fmt.aprintf(
-			"It was not compiled for %v, which the current render backend needs.",
+			"The shader was not compiled for %v, which the current render backend needs.",
 			s.rb.shader_format,
 			allocator = frame_allocator,
 		)
@@ -7016,7 +7016,7 @@ load_shader :: proc(
 			log.error("Failed loading shader")
 
 			err := fmt.aprintf(
-				"Got an input format for '%s', but the shader has no vertex input with that name.",
+				"Got a shader input format for '%s', but the shader has no vertex input with that name.",
 				f.name,
 				allocator = frame_allocator,
 			)
