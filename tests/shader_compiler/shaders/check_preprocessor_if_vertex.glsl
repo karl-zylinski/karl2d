@@ -100,6 +100,12 @@ neither is this
 #define R12 0
 #endif
 
+#if (1 || 0 && 0) && (5 & 3 == 3) && (2 + 3 << 1 == 10) && (1 - 1 - 1 == -1) && (8 / 2 / 2 == 2) && !(4 >= 5 || 0)
+#define R13 1
+#else
+#define R13 0
+#endif
+
 #if 1 - 1
 #error This branch is never compiled
 #endif
@@ -112,6 +118,11 @@ in vec3 position;
 in vec2 texcoord;
 in vec4 color;
 
+flat out int vertex_ok;
+
 void main() {
+	bool ok = R1 == 1 && R2 == 20 && R3 == 1 && R4 == 1 && R5 == 1 && R6 == 1;
+	ok = ok && R7 == 1 && R8 == 1 && R9 == 1 && R10 == 1 && R11 == 1 && R12 == 1 && R13 == 1;
+	vertex_ok = ok ? 1 : 0;
 	gl_Position = view_projection * vec4(position, 1.0);
 }

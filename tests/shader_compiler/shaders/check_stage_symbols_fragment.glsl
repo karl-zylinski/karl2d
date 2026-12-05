@@ -29,13 +29,15 @@ bool near(float a, float b) {
 
 bool run_cell(int cell) {
 	int z = int(zero);
+	stage_value += zero;
+	counter += zero;
 
 	if (cell == 0) {
 		return near(from_vertex, 1113.0);
 	}
 
 	if (cell == 1) {
-		Pair p = Pair(vec2(1.0, 2.0), 3, 4.0);
+		Pair p = Pair(vec2(1.0, 2.0 + zero), 3 + z, 4.0);
 		return near(combine(p, 5.0), 15.0);
 	}
 
@@ -64,9 +66,9 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 5) {
-		float counter = 7.0;
+		float counter = 7.0 + zero;
 		{
-			int counter = 2;
+			int counter = 2 + z;
 			counter += 1;
 
 			if (counter != 3) {
@@ -77,7 +79,7 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 6) {
-		return near(fragment_only_value * zero, 0.0);
+		return near(fragment_only_value, 0.0);
 	}
 
 	return true;

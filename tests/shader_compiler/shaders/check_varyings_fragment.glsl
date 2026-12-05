@@ -25,7 +25,7 @@ smooth in float v_scalar;
 flat in int v_flat_id;
 in ivec2 v_ivec;
 flat in uvec2 v_uvec;
-in vec2 v_noperspective;
+in vec2 v_swapped;
 flat in vec3 v_flat_vec;
 in vec4 v_clip;
 
@@ -57,7 +57,7 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 6) {
-		return near(v_noperspective, uv.yx);
+		return near(v_swapped, uv.yx);
 	}
 
 	if (cell == 7) {

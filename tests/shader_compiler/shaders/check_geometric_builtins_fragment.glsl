@@ -71,7 +71,7 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 10) {
-		return near(length(ivec2(3, 4)), 5.0) && near(dot(ivec2(1, 2), vec2(3.0, 4.0) * one), 11.0) && near(distance(2, 5.0 * one), 3.0);
+		return near(length(ivec2(3, 4) * int(one)), 5.0) && near(dot(ivec2(1, 2) * int(one), vec2(3.0, 4.0)), 11.0) && near(distance(2 * int(one), 5.0), 3.0);
 	}
 
 	if (cell == 11) {
@@ -96,7 +96,7 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 14) {
-		return near(length(vec3(1e-3, 0.0, 0.0) * one), 1e-3) && near(length(vec2(300.0, 400.0) * one), 500.0) && near(normalize(vec2(300.0, -400.0) * one), vec2(0.6, -0.8));
+		return near(length(vec3(1e-3, 0.0, 0.0) * one) * 1000.0, 1.0) && near(length(vec2(300.0, 400.0) * one), 500.0) && near(normalize(vec2(300.0, -400.0) * one), vec2(0.6, -0.8));
 	}
 
 	return near(cross(vec3(2.0, 0.0, 0.0) * one, vec3(0.0, 3.0, 0.0)).z, 6.0) && near(normalize(vec3(1.0, 2.0, 2.0) * one), vec3(1.0, 2.0, 2.0) / 3.0);

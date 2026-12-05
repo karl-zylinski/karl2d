@@ -30,9 +30,9 @@ void main() {
 	} else if (cell == 6) {
 		ok = near(mod(z + 5.5, 2.0), 1.5) && near(mod(z - 0.5, 2.0), 1.5) && near(mod(vec2(z + 7.0, z - 1.0), vec2(3.0)).y, 2.0);
 	} else if (cell == 7) {
-		ok = near(min(z + 1.0, 2.0), 1.0) && near(max(z + 1.0, 2.0), 2.0) && near(clamp(z + 5.0, 0.0, 1.0), 1.0) && min(3, 2) == 2 && clamp(ivec2(-5, 5), -1, 1) == ivec2(-1, 1);
+		ok = near(min(z + 1.0, 2.0), 1.0) && near(max(z + 1.0, 2.0), 2.0) && near(clamp(z + 5.0, 0.0, 1.0), 1.0) && min(3 + int(z), 2) == 2 && clamp(ivec2(-5, 5) + int(z), -1, 1) == ivec2(-1, 1);
 	} else if (cell == 8) {
-		ok = near(mix(z + 2.0, 4.0, 0.25), 2.5) && near(step(0.5, z + 0.75), 1.0) && near(step(0.5, z + 0.25), 0.0) && near(smoothstep(0.0, 1.0, z + 0.5), 0.5) && near(mix(vec2(1.0), vec2(2.0), bvec2(true, false)).x, 2.0);
+		ok = near(mix(z + 2.0, 4.0, 0.25), 2.5) && near(step(0.5, z + 0.75), 1.0) && near(step(0.5, z + 0.25), 0.0) && near(smoothstep(0.0, 1.0, z + 0.25), 0.15625) && mix(vec2(z + 1.0), vec2(2.0), bvec2(true, false)) == vec2(2.0, 1.0);
 	} else if (cell == 9) {
 		vec3 a = vec3(z + 1.0, 2.0, 2.0);
 		ok = near(length(a), 3.0) && near(distance(a, vec3(1.0, 2.0, 0.0)), 2.0) && near(dot(a, vec3(1.0, 0.5, 0.25)), 2.5) && near(normalize(a).x, 0.333333);

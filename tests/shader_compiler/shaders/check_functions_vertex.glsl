@@ -36,11 +36,11 @@ float twice(float x) {
 }
 
 vec2 twice(vec2 x) {
-	return x * 2.0;
+	return x * 2.0 + 0.5;
 }
 
 int twice(int x) {
-	return x * 2;
+	return x * 2 + 1;
 }
 
 float twice(float x, float y) {

@@ -24,7 +24,7 @@ void add_one(inout float x) {
 }
 
 void set_two(out vec2 v) {
-	v = vec2(2.0);
+	v = vec2(2.0, 5.0);
 }
 
 void bump(inout Inner i) {
@@ -57,7 +57,7 @@ bool run_cell(int cell) {
 		vec4 v = vec4(0.0);
 		add_one(v.y);
 		set_two(v.wz);
-		return near(arr[1], 3.0) && near(v.y, 1.0) && near(v.z, 2.0) && near(v.w, 2.0);
+		return near(arr[1], 3.0) && near(v.y, 1.0) && near(v.z, 5.0) && near(v.w, 2.0);
 	}
 
 	if (cell == 3) {

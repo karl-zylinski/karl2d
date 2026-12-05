@@ -1,5 +1,6 @@
 uniform mat4 view_projection;
 uniform sampler2D tex;
+uniform float zero;
 
 const float EPSILON = 0.0001;
 

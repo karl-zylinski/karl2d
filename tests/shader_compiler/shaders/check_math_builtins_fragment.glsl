@@ -88,7 +88,9 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 9) {
-		return near(sin(1), 0.8414710) && near(cos(2), -0.4161468) && near(exp2(4), 16.0) && near(sqrt(9u), 3.0) && near(pow(2, 3), 8.0) && near(atan(1, 1), 0.7853982) && near(radians(90), 1.5707963);
+		int i = int(one);
+		uint u = uint(one);
+		return near(sin(i), 0.8414710) && near(cos(2 * i), -0.4161468) && near(exp2(4 * i), 16.0) && near(sqrt(9u * u), 3.0) && near(pow(2 * i, 3), 8.0) && near(atan(i, 1), 0.7853982) && near(radians(90 * i), 1.5707963);
 	}
 
 	if (cell == 10) {

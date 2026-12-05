@@ -176,7 +176,7 @@ bool run_cell(int cell) {
 		return near(t * vec4(1.0, 2.0, 3.0, 1.0), vec4(11.0, 22.0, 33.0, 1.0)) && near(tt[3], vec4(20.0, 40.0, 60.0, 1.0)) && near((t * s) * vec4(1.0), vec4(12.0, 23.0, 34.0, 1.0)) && near((s * t) * vec4(1.0), vec4(22.0, 63.0, 124.0, 1.0));
 	}
 
-	mat2 from_ints = mat2(ivec2(1, 2), ivec2(3, 4));
+	mat2 from_ints = mat2(ivec2(1, 2) * int(one), ivec2(3, 4));
 	mat2 picked = zero > 0.5 ? b : a;
 	vec2 col = a[1];
 	return near(from_ints, a) && near(picked, a) && near(col, vec2(3.0, 4.0)) && near(a[0].y, 2.0) && near(a[1].yx, vec2(4.0, 3.0));

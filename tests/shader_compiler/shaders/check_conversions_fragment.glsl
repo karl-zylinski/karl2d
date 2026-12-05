@@ -35,16 +35,16 @@ uint takes_uint(uint x) {
 	return x + 1u;
 }
 
-float returns_int_as_float() {
-	return 3;
+float returns_int_as_float(int z) {
+	return 3 + z;
 }
 
-vec2 returns_ivec_as_vec() {
-	return ivec2(1, 2);
+vec2 returns_ivec_as_vec(int z) {
+	return ivec2(1, 2 + z);
 }
 
-uvec2 returns_ivec_as_uvec() {
-	return ivec2(3, 4);
+uvec2 returns_ivec_as_uvec(int z) {
+	return ivec2(3, 4 + z);
 }
 
 in vec2 uv;
@@ -56,8 +56,8 @@ bool run_cell(int cell) {
 	uint zu = uint(zero);
 
 	if (cell == 0) {
-		float f = 1;
-		uint u = 3;
+		float f = 1 + z;
+		uint u = 3 + z;
 		float g = u;
 		vec3 v = ivec3(1, 2, 3 + z);
 		vec2 w = uvec2(1u, 2u + zu);
@@ -90,15 +90,15 @@ bool run_cell(int cell) {
 		int i = 3 + z;
 		uint u = 3u + zu;
 		float f = 3.0 + zero;
-		return i == f && u == i && u == f && i < 3.5 && u > 2 && f >= u && ivec2(1, 2) == vec2(1.0, 2.0) && uvec2(1u) != ivec2(2);
+		return i == f && u == i && u == f && i < 3.5 && u > 2 && f >= u && ivec2(1, 2 + z) == vec2(1.0, f - 1.0) && uvec2(u) != ivec2(i - 1);
 	}
 
 	if (cell == 4) {
-		return near(takes_float(3 + z), 1.5) && near(takes_float(5u + zu), 2.5) && near(takes_vec3(ivec3(1, 2, 3 + z)), vec3(1.5, 2.5, 3.5)) && takes_uint(4 + z) == 5u && near(takes_vec3(uvec3(1u)), vec3(1.5));
+		return near(takes_float(3 + z), 1.5) && near(takes_float(5u + zu), 2.5) && near(takes_vec3(ivec3(1, 2, 3 + z)), vec3(1.5, 2.5, 3.5)) && takes_uint(4 + z) == 5u && near(takes_vec3(uvec3(1u + zu)), vec3(1.5));
 	}
 
 	if (cell == 5) {
-		return near(returns_int_as_float(), 3.0) && near(returns_ivec_as_vec(), vec2(1.0, 2.0)) && returns_ivec_as_uvec() == uvec2(3u, 4u);
+		return near(returns_int_as_float(z), 3.0) && near(returns_ivec_as_vec(z), vec2(1.0, 2.0)) && returns_ivec_as_uvec(z) == uvec2(3u, 4u);
 	}
 
 	if (cell == 6) {
@@ -155,11 +155,12 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 13) {
-		return bool(1 + z) && !bool(z) && bool(0.5 + zero) && !bool(zero) && bool(3u + zu) && int(true) == 1 && uint(true) == 1u && float(false) == 0.0 && ivec2(bvec2(true, false)) == ivec2(1, 0);
+		bool t = zero == 0.0;
+		return bool(1 + z) && !bool(z) && bool(0.5 + zero) && !bool(zero) && bool(3u + zu) && int(t) == 1 && uint(t) == 1u && float(!t) == 0.0 && ivec2(bvec2(t, !t)) == ivec2(1, 0);
 	}
 
 	if (cell == 14) {
-		return near(from_int_const, 4.0) && from_int_uint == 9u && near(vec_from_ints, vec2(1.0, 2.0)) && near(vec2(1, 2u), vec2(1.0, 2.0)) && ivec3(1.9, -1.9, uint(7)) == ivec3(1, -1, 7);
+		return near(from_int_const, 4.0) && from_int_uint == 9u && near(vec_from_ints, vec2(1.0, 2.0)) && near(vec2(1, 2u), vec2(1.0, 2.0)) && ivec3(1.9 + zero, -1.9 + zero, uint(7 + z)) == ivec3(1, -1, 7);
 	}
 
 	int i = 7 + z;

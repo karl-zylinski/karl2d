@@ -75,6 +75,8 @@ int count_until(int limit) {
 
 			found += 10;
 		}
+
+		found += 1000;
 	}
 
 	return found;
@@ -108,10 +110,10 @@ void main() {
 		ok = classify(3 + z) == 104 && classify(4 + z) == 5 && classify(9 + z) == -1;
 		break;
 	case 2:
-		ok = count_until(100 + z) == 33;
+		ok = count_until(100 + z) == 6033;
 		break;
 	case 3:
-		ok = count_until(4 + z) == 12;
+		ok = count_until(4 + z) == 3012;
 		break;
 	case 4:
 		ok = near(pick(uint(1 + z)), 1.5) && near(pick(uint(2 + z)), 2.5) && near(pick(uint(3 + z)), 0.0);

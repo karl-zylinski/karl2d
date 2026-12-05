@@ -10,8 +10,8 @@ const mat2 swap = mat2(0.0, 1.0, 1.0, 0.0);
 const bool enabled = true;
 const uint mask = 0xF0u | 0x0Fu;
 
-float g_accum = 0.0;
-int g_calls = 0;
+float g_accum = 0.5;
+int g_calls = 2;
 float g_scaled = scale * 3.0;
 vec3 g_color = tint * 0.5;
 float g_history[4];
@@ -80,14 +80,16 @@ bool run_cell(int cell, float slope) {
 	}
 
 	if (cell == 2) {
-		return near(g_scaled, 6.0) && near(g_color, vec3(0.25, 0.125, 0.5)) && g_calls == 0 && near(g_accum, 0.0);
+		g_scaled += zero;
+		g_color += zero;
+		return near(g_scaled, 6.0) && near(g_color, vec3(0.25, 0.125, 0.5)) && g_calls == 2 && near(g_accum, 0.5);
 	}
 
 	if (cell == 3) {
 		bump();
 		bump();
 		bump();
-		return g_calls == 3 && near(g_accum, 6.0);
+		return g_calls == 5 && near(g_accum, 6.5);
 	}
 
 	if (cell == 4) {

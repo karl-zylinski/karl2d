@@ -1,4 +1,5 @@
 uniform mat4 view_projection;
+uniform float zero;
 
 bool near(float a, float b) {
 	return abs(a - b) < 0.00001;

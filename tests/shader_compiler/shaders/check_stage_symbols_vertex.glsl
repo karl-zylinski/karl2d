@@ -31,19 +31,21 @@ flat out float from_vertex;
 
 void main() {
 	uv = texcoord;
+	stage_value += zero;
+	counter += int(zero);
 	Pair p = Pair(stage_value, float(counter));
 	float counter_shadow = 0.0;
 
 	{
-		float stage_value = 100.0;
+		float stage_value = 100.0 + zero;
 		counter_shadow += stage_value;
 	}
 
 	{
-		float stage_value = 1000.0;
+		float stage_value = 1000.0 + zero;
 		counter_shadow += stage_value;
 	}
 
-	from_vertex = combine(p) + overload(1.0) + overload(vec2(1.0, 2.0)) + counter_shadow + vertex_only_value * zero;
+	from_vertex = combine(p) + overload(1.0) + overload(vec2(1.0, 2.0)) + counter_shadow + vertex_only_value;
 	gl_Position = view_projection * vec4(position, 1.0);
 }

@@ -24,7 +24,7 @@ void main() {
 	float v[3] = make_values(1.0 + zero);
 	float r[3] = reversed(v);
 	ivec2 p[2] = make_pairs(2 + int(zero));
-	bool ok = v[0] == 1.0 && v[2] == 3.0 && r[0] == 3.0 && r[2] == 1.0 && reversed(make_values(2.0))[0] == 6.0;
-	ok = ok && p[0] == ivec2(2, 3) && p[1] == ivec2(4, 6) && make_pairs(1).length() == 2;
+	bool ok = v[0] == 1.0 && v[1] == 2.0 && v[2] == 3.0 && r[0] == 3.0 && r[1] == 2.0 && r[2] == 1.0 && reversed(make_values(2.0))[0] == 6.0;
+	ok = ok && p[0] == ivec2(2, 3) && p[1] == ivec2(4, 6) && make_pairs(1).length() == 2 && make_pairs(1 + int(zero))[1] == ivec2(2, 3);
 	final_color = ok ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0);
 }
