@@ -36,8 +36,6 @@ Type :: struct {
 	name: string,
 	fields: []Field,
 	local_name: string,
-	scope_depth: i32,
-	hidden: bool,
 	stage: Stage,
 }
 

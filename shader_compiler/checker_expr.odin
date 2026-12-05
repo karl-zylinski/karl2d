@@ -52,36 +52,6 @@ new_literal :: proc(
 	})
 }
 
-lookup_type :: proc(pg: ^Program, tok: Token) -> Type_Index {
-	if known_names[tok.known].type != T_NONE {
-		return known_names[tok.known].type
-	}
-
-	#reverse for t, i in pg.types {
-		if i < int(T_FIRST_USER) {
-			break
-		}
-
-		if t.kind != .Struct {
-			continue
-		}
-
-		if t.hidden {
-			continue
-		}
-
-		if t.local_name == tok.text {
-			return Type_Index(i)
-		}
-
-		if t.local_name == "" && t.name == tok.text {
-			return Type_Index(i)
-		}
-	}
-
-	return T_NONE
-}
-
 scalar_rank :: proc(s: Scalar) -> int {
 	switch s {
 	case .None: return 0
@@ -1273,12 +1243,24 @@ store_args :: proc(pg: ^Program, args: []Expr_Index) -> (start: i32, count: i32)
 check_name :: proc(ch: ^Checker, tok: Token) -> Operand {
 	pg := ch.pg
 
-	if lookup_type(pg, tok) != T_NONE {
+	if lookup_type(ch, tok) != T_NONE {
 		check_error(ch, tok.file, tok.line, "Expected '(' after the type '%s'", tok.text)
 		return {}
 	}
 
-	v := lookup_var(ch, tok)
+	s, found := lookup_symbol(ch, tok.text)
+	v: Var_Index
+
+	if found && s.kind == .Func {
+		check_error(ch, tok.file, tok.line, "'%s' is a function, so it needs '(...)'", tok.text)
+		return {}
+	}
+
+	if found {
+		v = Var_Index(s.index)
+	} else {
+		v = lookup_builtin_var(ch, tok)
+	}
 
 	if v == 0 {
 		if is_unsupported_type_name(tok.text) {
@@ -1325,15 +1307,8 @@ check_name :: proc(ch: ^Checker, tok: Token) -> Operand {
 	return { e, mode }
 }
 
-lookup_var :: proc(ch: ^Checker, tok: Token) -> Var_Index {
+lookup_builtin_var :: proc(ch: ^Checker, tok: Token) -> Var_Index {
 	pg := ch.pg
-
-	#reverse for v in ch.scope {
-		if pg.vars[v].name == tok.text {
-			return v
-		}
-	}
-
 	builtin := known_names[tok.known].builtin_var
 	type: Type_Index
 
@@ -1378,7 +1353,7 @@ lookup_var :: proc(ch: ^Checker, tok: Token) -> Var_Index {
 check_array_construct :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	pg := ch.pg
 	tok := ex.tok
-	base_type := lookup_type(pg, tok)
+	base_type := lookup_type(ch, tok)
 
 	if base_type == T_NONE {
 		if is_unsupported_type_name(tok.text) {
@@ -1615,7 +1590,7 @@ check_construct :: proc(
 check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	pg := ch.pg
 	tok := ex.tok
-	type := lookup_type(pg, tok)
+	type := lookup_type(ch, tok)
 	args: [MAX_CALL_ARGS]Expr_Index
 	modes: [MAX_CALL_ARGS]Operand_Mode
 
@@ -1629,7 +1604,14 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		return check_construct(ch, tok, type, args[:count], all_constant)
 	}
 
-	if lookup_var(ch, tok) != 0 {
+	s, found := lookup_symbol(ch, tok.text)
+	is_var := found && s.kind == .Var
+
+	if !found && known_names[tok.known].builtin_var != .None {
+		is_var = true
+	}
+
+	if is_var {
 		check_error(
 			ch,
 			tok.file,
@@ -1657,17 +1639,13 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	match := Func_Index(0)
 
 	for pass in 0..<2 {
-		for fi in 1..<len(pg.funcs) {
+		for fs in ch.symbols {
+			if fs.kind != .Func || fs.name != tok.text {
+				continue
+			}
+
+			fi := Func_Index(fs.index)
 			f := pg.funcs[fi]
-
-			if f.name != tok.text {
-				continue
-			}
-
-			if f.stage != .Shared && f.stage != ch.stage {
-				continue
-			}
-
 			found_name = true
 
 			if len(f.params) != count {

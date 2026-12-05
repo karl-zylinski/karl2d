@@ -13,9 +13,8 @@ Checker :: struct {
 	ast: ^Ast,
 	error_allocator: runtime.Allocator,
 	stage: Stage,
-	scope: [dynamic]Var_Index,
+	symbols: [dynamic]Symbol,
 	scope_marks: [dynamic]int,
-	visible_local_structs: int,
 	cur_func: Func_Index,
 	loop_depth: int,
 	switch_depth: int,
@@ -24,6 +23,18 @@ Checker :: struct {
 	reached_inits: []bit_set[Stage],
 	failed: bool,
 	error: Compile_Error,
+}
+
+Symbol_Kind :: enum u8 {
+	Var,
+	Type,
+	Func,
+}
+
+Symbol :: struct {
+	kind: Symbol_Kind,
+	name: string,
+	index: i32,
 }
 
 Qualifiers :: struct {
@@ -45,7 +56,7 @@ check :: proc(
 	checker := Checker {
 		pg = pg,
 		error_allocator = error_allocator,
-		scope = make([dynamic]Var_Index, 0, 128, pg.allocator),
+		symbols = make([dynamic]Symbol, 0, 128, pg.allocator),
 		scope_marks = make([dynamic]int, 0, 32, pg.allocator),
 	}
 
@@ -78,16 +89,10 @@ check_error :: proc(ch: ^Checker, file: u16, line: i32, format: string, args: ..
 }
 
 check_stage :: proc(ch: ^Checker, ast: ^Ast, stage: Stage) {
-	pg := ch.pg
 	ch.ast = ast
 	ch.stage = stage
-	clear(&ch.scope)
-
-	for &t in pg.types {
-		if t.kind == .Struct {
-			t.hidden = true
-		}
-	}
+	clear(&ch.symbols)
+	clear(&ch.scope_marks)
 
 	for item in ast.items {
 		if ch.failed {
@@ -116,39 +121,58 @@ new_stmt :: proc(pg: ^Program, s: Stmt) -> Stmt_Index {
 }
 
 push_scope :: proc(ch: ^Checker) {
-	append(&ch.scope_marks, len(ch.scope))
+	append(&ch.scope_marks, len(ch.symbols))
 }
 
 pop_scope :: proc(ch: ^Checker) {
-	pg := ch.pg
+	resize(&ch.symbols, pop(&ch.scope_marks))
+}
 
-	if ch.visible_local_structs > 0 {
-		depth := i32(len(ch.scope_marks))
-
-		for &t in pg.types {
-			if t.scope_depth == depth && !t.hidden {
-				t.hidden = true
-				ch.visible_local_structs -= 1
-			}
+lookup_symbol :: proc(ch: ^Checker, name: string) -> (Symbol, bool) {
+	#reverse for s in ch.symbols {
+		if s.name == name {
+			return s, true
 		}
 	}
 
-	resize(&ch.scope, pop(&ch.scope_marks))
+	return {}, false
 }
 
-declare_var :: proc(ch: ^Checker, v: Var) -> Var_Index {
-	pg := ch.pg
+declared_in_current_scope :: proc(ch: ^Checker, name: string, kind: Symbol_Kind) -> bool {
 	scope_start := 0
 
 	if len(ch.scope_marks) > 0 {
 		scope_start = ch.scope_marks[len(ch.scope_marks) - 1]
 	}
 
-	for i in scope_start..<len(ch.scope) {
-		if pg.vars[ch.scope[i]].name == v.name {
-			check_error(ch, v.file, v.line, "'%s' is already declared", v.name)
-			return 0
+	for s in ch.symbols[scope_start:] {
+		if s.name == name && (s.kind != .Func || kind != .Func) {
+			return true
 		}
+	}
+
+	return false
+}
+
+declare_global_symbol :: proc(ch: ^Checker, s: Symbol) {
+	if len(ch.scope_marks) == 0 {
+		append(&ch.symbols, s)
+		return
+	}
+
+	inject_at(&ch.symbols, ch.scope_marks[0], s)
+
+	for &mark in ch.scope_marks {
+		mark += 1
+	}
+}
+
+declare_var :: proc(ch: ^Checker, v: Var) -> Var_Index {
+	pg := ch.pg
+
+	if declared_in_current_scope(ch, v.name, .Var) {
+		check_error(ch, v.file, v.line, "'%s' is already declared", v.name)
+		return 0
 	}
 
 	if is_reserved_name(v.name) {
@@ -158,8 +182,22 @@ declare_var :: proc(ch: ^Checker, v: Var) -> Var_Index {
 
 	append(&pg.vars, v)
 	idx := Var_Index(len(pg.vars) - 1)
-	append(&ch.scope, idx)
+	append(&ch.symbols, Symbol { kind = .Var, name = v.name, index = i32(idx) })
 	return idx
+}
+
+lookup_type :: proc(ch: ^Checker, tok: Token) -> Type_Index {
+	if known_names[tok.known].type != T_NONE {
+		return known_names[tok.known].type
+	}
+
+	s, found := lookup_symbol(ch, tok.text)
+
+	if found && s.kind == .Type {
+		return Type_Index(s.index)
+	}
+
+	return T_NONE
 }
 
 check_qualifiers :: proc(ch: ^Checker, aq: Ast_Qualifiers) -> Qualifiers {
@@ -198,7 +236,7 @@ check_qualifiers :: proc(ch: ^Checker, aq: Ast_Qualifiers) -> Qualifiers {
 check_type :: proc(ch: ^Checker, t: Ast_Type) -> Type_Index {
 	pg := ch.pg
 	tok := t.name
-	type := lookup_type(pg, tok)
+	type := lookup_type(ch, tok)
 
 	if type == T_NONE {
 		if is_unsupported_type_name(tok.text) {
@@ -292,15 +330,9 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 		return
 	}
 
-	depth := i32(len(ch.scope_marks))
-	existing := lookup_type(pg, name)
+	is_builtin_type := known_names[name.known].type != T_NONE
 
-	if existing != T_NONE && existing < T_FIRST_USER {
-		check_error(ch, name.file, name.line, "The type '%s' is already declared", name.text)
-		return
-	}
-
-	if existing != T_NONE && pg.types[existing].scope_depth == depth {
+	if is_builtin_type || declared_in_current_scope(ch, name.text, .Type) {
 		check_error(ch, name.file, name.line, "The type '%s' is already declared", name.text)
 		return
 	}
@@ -366,8 +398,9 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 	}
 
 	type := declare_struct(ch, name, fields[:])
+	append(&ch.symbols, Symbol { kind = .Type, name = name.text, index = i32(type) })
 
-	if depth > 0 {
+	if len(ch.scope_marks) > 0 {
 		pg.types[type].local_name = name.text
 		pg.types[type].name = fmt.aprintf(
 			"karl2d_local_%d_%s",
@@ -375,8 +408,6 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 			name.text,
 			allocator = pg.allocator,
 		)
-		pg.types[type].scope_depth = depth
-		ch.visible_local_structs += 1
 	}
 }
 
@@ -408,11 +439,7 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 				continue
 			}
 
-			if !t.hidden {
-				continue
-			}
-
-			if t.scope_depth != 0 {
+			if t.stage == ch.stage {
 				continue
 			}
 
@@ -432,7 +459,6 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 			}
 
 			if same {
-				t.hidden = false
 				t.stage = .Shared
 				return Type_Index(t_idx)
 			}
@@ -532,10 +558,11 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 		return
 	}
 
-	type := lookup_type(pg, b.name)
+	type := lookup_type(ch, b.name)
 
 	if type == T_NONE {
 		type = declare_struct(ch, b.name, fields[:])
+		append(&ch.symbols, Symbol { kind = .Type, name = b.name.text, index = i32(type) })
 	}
 
 	declare_global(ch, q, type, b.instance, {})
@@ -700,7 +727,7 @@ declare_global :: proc(
 			}
 
 			pg.vars[existing].stage = .Shared
-			append(&ch.scope, existing)
+			append(&ch.symbols, Symbol { kind = .Var, name = ev.name, index = i32(existing) })
 			return
 		}
 
@@ -895,6 +922,11 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		return
 	}
 
+	if declared_in_current_scope(ch, name.text, .Func) {
+		check_error(ch, name.file, name.line, "'%s' is already declared", name.text)
+		return
+	}
+
 	params := make([dynamic]Var_Index, 0, 8, pg.allocator)
 	push_scope(ch)
 
@@ -970,16 +1002,13 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 
 	func_idx := Func_Index(0)
 
-	for fi in 1..<len(pg.funcs) {
+	for s in ch.symbols {
+		if s.kind != .Func || s.name != name.text {
+			continue
+		}
+
+		fi := Func_Index(s.index)
 		existing := pg.funcs[fi]
-
-		if existing.name != name.text {
-			continue
-		}
-
-		if existing.stage != .Shared && existing.stage != ch.stage {
-			continue
-		}
 
 		if len(existing.params) != len(params) {
 			continue
@@ -1009,7 +1038,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 			return
 		}
 
-		func_idx = Func_Index(fi)
+		func_idx = fi
 		break
 	}
 
@@ -1017,12 +1046,12 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		append(&pg.funcs, Func {
 			name = name.text,
 			return_type = return_type,
-			stage = ch.stage,
 			file = name.file,
 			line = name.line,
 		})
 
 		func_idx = Func_Index(len(pg.funcs) - 1)
+		declare_global_symbol(ch, Symbol { kind = .Func, name = name.text, index = i32(func_idx) })
 	}
 
 	pg.funcs[func_idx].params = params[:]

@@ -155,7 +155,6 @@ Func :: struct {
 	return_type: Type_Index,
 	params: []Var_Index,
 	body: Stmt_Index,
-	stage: Stage,
 	has_body: bool,
 	fragment_only: bool,
 	fragment_only_file: u16,
