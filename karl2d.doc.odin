@@ -240,6 +240,27 @@ set_window_icon :: proc(image: Image) -> bool
 // `VERTEX_BUFFER_MAX / shader.vertex_size`. Running out of room flushes the batch automatically.
 draw_current_batch :: proc()
 
+// Batch_State describes the draw calls and vertices that wait for the next flush.
+Batch_State :: struct {
+	// draw_count is the number of queued draw calls. A queued current draw call
+	// counts as one.
+	draw_count:   int,
+	// vertex_count is the number of vertices in those draw calls.
+	vertex_count: int,
+}
+
+// Get the draw calls and vertices waiting in the current batch. The values drop
+// to zero after `draw_current_batch`, `present`, or `clear` flushes the batch.
+get_batch_state :: proc() -> Batch_State
+
+// Get the draw calls and vertices drawn since the last screen `clear`, including
+// the batch that has not flushed yet. A render-target `clear` does not reset them.
+get_frame_batch_state :: proc() -> Batch_State
+
+// Reset the per-frame draw call and vertex totals. The queued batch is left
+// alone, so a later `get_frame_batch_state` counts it again.
+reset_frame_batch_state :: proc()
+
 //-------//
 // INPUT //
 //-------//
@@ -2509,6 +2530,11 @@ State :: struct {
 
 	// The one vertices go into right now. A zeroed one means there is none.
 	current_draw_call: Draw_Call,
+
+	// Draw calls and vertices flushed since the last `clear`. They back
+	// `get_frame_batch_state`.
+	frame_draw_count: int,
+	frame_vertex_count: int,
 
 	// Holds the constant values and textures that the draw calls point at.
 	batch_arena: runtime.Arena,
