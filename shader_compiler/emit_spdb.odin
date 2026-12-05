@@ -10,8 +10,7 @@ SPDB_PAGE_SIZE :: 512
 
 Spdb_Line :: struct {
 	offset: u32,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 }
 
 Spdb_Local :: struct {

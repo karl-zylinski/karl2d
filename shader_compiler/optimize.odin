@@ -38,18 +38,17 @@ opt_make :: proc(
 	pg: ^Program,
 	type: Type_Index,
 	vals: []Const_Scalar,
-	file: u16,
-	line: i32,
+	pos: Pos,
 ) -> Expr_Index {
 	if len(vals) == 1 {
-		return new_literal(pg, type, vals[0].ival, vals[0].fval, file, line)
+		return new_literal(pg, type, vals[0].ival, vals[0].fval, pos)
 	}
 
 	part := type_vec(pg.types[type].scalar, 1)
 	parts: [4]Expr_Index
 
 	for v, i in vals {
-		parts[i] = new_literal(pg, part, v.ival, v.fval, file, line)
+		parts[i] = new_literal(pg, part, v.ival, v.fval, pos)
 	}
 
 	args_start := i32(len(pg.expr_args))
@@ -60,8 +59,7 @@ opt_make :: proc(
 		type = type,
 		args_start = args_start,
 		args_count = i32(len(vals)),
-		file = file,
-		line = line,
+		pos = pos,
 	})
 }
 
@@ -200,7 +198,7 @@ opt_binary :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 		vals[i] = { result.scalar, lit.ival, lit.fval }
 	}
 
-	return opt_make(pg, ex.type, vals[:n], ex.file, ex.line)
+	return opt_make(pg, ex.type, vals[:n], ex.pos)
 }
 
 opt_builtin :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
@@ -318,7 +316,7 @@ opt_builtin :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 		vals[i] = { .Float, 0, f64(r[i]) }
 	}
 
-	return opt_make(pg, ex.type, vals[:out], ex.file, ex.line)
+	return opt_make(pg, ex.type, vals[:out], ex.pos)
 }
 
 opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
@@ -359,7 +357,7 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 
 		if index.kind == .Literal && (index.ival < 0 || int(index.ival) >= limit) {
 			clamped := i64(clamp(int(index.ival), 0, limit - 1))
-			ex.b = new_literal(pg, index.type, clamped, 0, index.file, index.line)
+			ex.b = new_literal(pg, index.type, clamped, 0, index.pos)
 			index = pg.exprs[ex.b]
 		}
 
@@ -406,7 +404,7 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 		}
 
 		if count, ok := opt_const(pg, ex.a, &vals); ok && int(index.ival) < count {
-			return opt_make(pg, ex.type, vals[index.ival:][:1], ex.file, ex.line)
+			return opt_make(pg, ex.type, vals[index.ival:][:1], ex.pos)
 		}
 
 		return e
@@ -446,12 +444,12 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 				v.fval = -v.fval
 			}
 
-			return opt_make(pg, ex.type, vals[:count], ex.file, ex.line)
+			return opt_make(pg, ex.type, vals[:count], ex.pos)
 		}
 
 		if ex.op == .Not && count == 1 {
 			vals[0].ival = 1 - vals[0].ival
-			return opt_make(pg, ex.type, vals[:1], ex.file, ex.line)
+			return opt_make(pg, ex.type, vals[:1], ex.pos)
 		}
 
 	case .Field:
@@ -474,7 +472,7 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 				picked[i] = vals[ex.swizzle[i]]
 			}
 
-			return opt_make(pg, ex.type, picked[:ex.swizzle_count], ex.file, ex.line)
+			return opt_make(pg, ex.type, picked[:ex.swizzle_count], ex.pos)
 		}
 
 	case .Construct:
@@ -485,7 +483,7 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 			count := 0
 
 			if const_components(pg, e, &wide, &count) {
-				return opt_make(pg, ex.type, wide[:count], ex.file, ex.line)
+				return opt_make(pg, ex.type, wide[:count], ex.pos)
 			}
 		}
 
@@ -516,8 +514,7 @@ opt_stmts :: proc(pg: ^Program, first: Stmt_Index) {
 				kind = .Block,
 				first = taken,
 				next = st.next,
-				file = st.file,
-				line = st.line,
+				pos = st.pos,
 			}
 		}
 

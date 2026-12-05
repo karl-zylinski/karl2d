@@ -226,7 +226,7 @@ parse :: proc(
 	return ps.ast, !ps.failed
 }
 
-parse_error :: proc(ps: ^Parser, file: u16, line: i32, format: string, args: ..any) {
+parse_error :: proc(ps: ^Parser, pos: Pos, format: string, args: ..any) {
 	ps.failed = true
 
 	if ps.panicking {
@@ -235,7 +235,7 @@ parse_error :: proc(ps: ^Parser, file: u16, line: i32, format: string, args: ..a
 
 	ps.panicking = true
 	ps.panic_tok = ps.tok
-	add_error(ps.errors, ps.files, file, line, format, ..args)
+	add_error(ps.errors, ps.files, pos, format, ..args)
 
 	if len(ps.errors) >= MAX_ERRORS {
 		ps.tok = len(ps.tokens) - 1
@@ -321,9 +321,9 @@ expect :: proc(ps: ^Parser, kind: Token_Kind, what: string) -> Token {
 	if t.kind != kind {
 		if t.kind == .EOF {
 			last := ps.tokens[max(ps.tok - 1, 0)]
-			parse_error(ps, last.file, last.line, "Expected %s but the file ended", what)
+			parse_error(ps, last.pos, "Expected %s but the file ended", what)
 		} else {
-			parse_error(ps, t.file, t.line, "Expected %s but found '%s'", what, t.text)
+			parse_error(ps, t.pos, "Expected %s but found '%s'", what, t.text)
 		}
 
 		return t
@@ -343,12 +343,7 @@ new_ast_expr :: proc(ps: ^Parser, e: Ast_Expr) -> Ast_Expr_Index {
 	}
 
 	if depth >= MAX_EXPR_DEPTH {
-		parse_error(
-			ps,
-			e.tok.file,
-			e.tok.line,
-			"The expression is too long. Split it into several statements",
-		)
+		parse_error(ps, e.tok.pos, "The expression is too long. Split it into several statements")
 	} else {
 		depth += 1
 	}
@@ -391,8 +386,7 @@ parse_qualifiers :: proc(ps: ^Parser) -> Ast_Qualifiers {
 		case .Kw_Noperspective:
 			parse_error(
 				ps,
-				tok.file,
-				tok.line,
+				tok.pos,
 				"'noperspective' is not supported, because GLSL ES (web and Android) does not " +
 				"have it. Remove it: when gl_Position.w is 1, as it is in 2D, it makes no " +
 				"difference. With a perspective projection, multiply the value by gl_Position.w " +
@@ -419,8 +413,7 @@ parse_qualifiers :: proc(ps: ^Parser) -> Ast_Qualifiers {
 				if name.text != "location" {
 					parse_error(
 						ps,
-						name.file,
-						name.line,
+						name.pos,
 						"layout(%s) is not supported, only layout(location = N) and layout(std140)",
 						name.text,
 					)
@@ -484,51 +477,14 @@ parse_array_suffix :: proc(ps: ^Parser) -> Ast_Array_Suffix {
 	expect(ps, .RBracket, "']'")
 
 	if peek(ps) == .LBracket {
-		parse_error(ps, suffix.tok.file, suffix.tok.line, "Arrays of arrays are not supported")
+		parse_error(ps, suffix.tok.pos, "Arrays of arrays are not supported")
 	}
 
 	return suffix
 }
 
-parse_struct :: proc(ps: ^Parser) -> i32 {
-	advance(ps)
-	s := Ast_Struct { name = expect(ps, .Ident, "a struct name") }
-	expect(ps, .LBrace, "'{'")
-	s.fields_start = i32(len(ps.ast.vars))
-
-	for peek(ps) != .RBrace && peek(ps) != .EOF {
-		if ps.panicking {
-			synchronize(ps)
-			continue
-		}
-
-		parse_qualifiers(ps)
-		field_type := parse_type(ps)
-
-		for !ps.panicking {
-			field := Ast_Var { type = field_type, name = expect(ps, .Ident, "a field name") }
-			field.suffix = parse_array_suffix(ps)
-			append(&ps.ast.vars, field)
-
-			if !accept(ps, .Comma) {
-				break
-			}
-		}
-
-		expect(ps, .Semicolon, "';'")
-	}
-
-	expect(ps, .RBrace, "'}'")
-	expect(ps, .Semicolon, "';'")
-	s.fields_count = i32(len(ps.ast.vars)) - s.fields_start
-	append(&ps.ast.structs, s)
-	return i32(len(ps.ast.structs) - 1)
-}
-
-parse_uniform_block :: proc(ps: ^Parser, q: Ast_Qualifiers) {
-	b := Ast_Uniform_Block { q = q, name = advance(ps) }
-	advance(ps)
-	b.members_start = i32(len(ps.ast.vars))
+parse_members :: proc(ps: ^Parser, name_what: string) -> (start: i32, count: i32) {
+	start = i32(len(ps.ast.vars))
 
 	for peek(ps) != .RBrace && peek(ps) != .EOF {
 		if ps.panicking {
@@ -540,7 +496,7 @@ parse_uniform_block :: proc(ps: ^Parser, q: Ast_Qualifiers) {
 		member_type := parse_type(ps)
 
 		for !ps.panicking {
-			member := Ast_Var { type = member_type, name = expect(ps, .Ident, "a name") }
+			member := Ast_Var { type = member_type, name = expect(ps, .Ident, name_what) }
 			member.suffix = parse_array_suffix(ps)
 			append(&ps.ast.vars, member)
 
@@ -553,7 +509,23 @@ parse_uniform_block :: proc(ps: ^Parser, q: Ast_Qualifiers) {
 	}
 
 	expect(ps, .RBrace, "'}'")
-	b.members_count = i32(len(ps.ast.vars)) - b.members_start
+	return start, i32(len(ps.ast.vars)) - start
+}
+
+parse_struct :: proc(ps: ^Parser) -> i32 {
+	advance(ps)
+	s := Ast_Struct { name = expect(ps, .Ident, "a struct name") }
+	expect(ps, .LBrace, "'{'")
+	s.fields_start, s.fields_count = parse_members(ps, "a field name")
+	expect(ps, .Semicolon, "';'")
+	append(&ps.ast.structs, s)
+	return i32(len(ps.ast.structs) - 1)
+}
+
+parse_uniform_block :: proc(ps: ^Parser, q: Ast_Qualifiers) {
+	b := Ast_Uniform_Block { q = q, name = advance(ps) }
+	advance(ps)
+	b.members_start, b.members_count = parse_members(ps, "a name")
 
 	if peek(ps) == .Ident {
 		b.has_instance = true
@@ -657,9 +629,33 @@ parse_function :: proc(ps: ^Parser, return_type: Ast_Type, name: Token) {
 	append(&ps.ast.items, Ast_Item { kind = .Func, index = i32(len(ps.ast.funcs) - 1) })
 }
 
+ast_stmt_append :: proc(
+	ps: ^Parser,
+	first: ^Ast_Stmt_Index,
+	last: ^Ast_Stmt_Index,
+	s: Ast_Stmt_Index,
+) {
+	if s == 0 {
+		return
+	}
+
+	if first^ == 0 {
+		first^ = s
+	} else {
+		ps.ast.stmts[last^].next = s
+	}
+
+	last^ = s
+
+	for ps.ast.stmts[last^].next != 0 {
+		last^ = ps.ast.stmts[last^].next
+	}
+}
+
 parse_block :: proc(ps: ^Parser, new_scope: bool) -> Ast_Stmt_Index {
 	open := expect(ps, .LBrace, "'{'")
 	block := new_ast_stmt(ps, Ast_Stmt { kind = .Block, tok = open, new_scope = new_scope })
+	first := Ast_Stmt_Index(0)
 	last := Ast_Stmt_Index(0)
 
 	for peek(ps) != .RBrace && peek(ps) != .EOF {
@@ -668,24 +664,10 @@ parse_block :: proc(ps: ^Parser, new_scope: bool) -> Ast_Stmt_Index {
 			continue
 		}
 
-		s := parse_statement(ps)
-
-		if s == 0 {
-			continue
-		}
-
-		if last == 0 {
-			ps.ast.stmts[block].first = s
-		} else {
-			ps.ast.stmts[last].next = s
-		}
-
-		last = s
-
-		for ps.ast.stmts[last].next != 0 {
-			last = ps.ast.stmts[last].next
-		}
+		ast_stmt_append(ps, &first, &last, parse_statement(ps))
 	}
+
+	ps.ast.stmts[block].first = first
 
 	if peek(ps) == .RBrace {
 		ps.panicking = false
@@ -744,13 +726,7 @@ parse_local_decl :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 			Ast_Stmt { kind = .Var, tok = v.name, index = i32(len(ps.ast.vars) - 1) },
 		)
 
-		if first == 0 {
-			first = s
-		} else {
-			ps.ast.stmts[last].next = s
-		}
-
-		last = s
+		ast_stmt_append(ps, &first, &last, s)
 
 		if !accept(ps, .Comma) {
 			break
@@ -760,19 +736,26 @@ parse_local_decl :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 	return first
 }
 
+nested_too_deeply :: proc(ps: ^Parser) -> bool {
+	if ps.nesting <= MAX_NESTING {
+		return false
+	}
+
+	parse_error(
+		ps,
+		ps.tokens[ps.tok].pos,
+		"The code is nested too deeply, the limit is %d levels",
+		MAX_NESTING,
+	)
+	ps.tok = len(ps.tokens) - 1
+	return true
+}
+
 parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 	ps.nesting += 1
 	defer ps.nesting -= 1
 
-	if ps.nesting > MAX_NESTING {
-		parse_error(
-			ps,
-			ps.tokens[ps.tok].file,
-			ps.tokens[ps.tok].line,
-			"The code is nested too deeply, the limit is %d levels",
-			MAX_NESTING,
-		)
-		ps.tok = len(ps.tokens) - 1
+	if nested_too_deeply(ps) {
 		return 0
 	}
 
@@ -919,39 +902,20 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 				expect(ps, .Colon, "':'")
 
 				if has_default {
-					parse_error(ps, label.file, label.line, "The switch already has a default")
+					parse_error(ps, label.pos, "The switch already has a default")
 				}
 
 				has_default = true
 				s = new_ast_stmt(ps, Ast_Stmt { kind = .Default, tok = label })
 			} else {
 				if first == 0 {
-					parse_error(
-						ps,
-						label.file,
-						label.line,
-						"A switch must start with 'case' or 'default'",
-					)
+					parse_error(ps, label.pos, "A switch must start with 'case' or 'default'")
 				}
 
 				s = parse_statement(ps)
 			}
 
-			if s == 0 {
-				continue
-			}
-
-			if first == 0 {
-				first = s
-			} else {
-				ps.ast.stmts[last].next = s
-			}
-
-			last = s
-
-			for ps.ast.stmts[last].next != 0 {
-				last = ps.ast.stmts[last].next
-			}
+			ast_stmt_append(ps, &first, &last, s)
 		}
 
 		close := expect(ps, .RBrace, "'}'")
@@ -965,8 +929,7 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 		if last != 0 && (last_kind == .Case || last_kind == .Default) {
 			parse_error(
 				ps,
-				close.file,
-				close.line,
+				close.pos,
 				"The last case of the switch has no statements. Add a 'break;'",
 			)
 			return 0
@@ -978,7 +941,7 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 		)
 
 	case .Kw_Case, .Kw_Default:
-		parse_error(ps, tok.file, tok.line, "'%s' can only be used inside a switch", tok.text)
+		parse_error(ps, tok.pos, "'%s' can only be used inside a switch", tok.text)
 		return 0
 
 	case .Kw_Struct:
@@ -1075,15 +1038,7 @@ parse_unary :: proc(ps: ^Parser) -> Ast_Expr_Index {
 	ps.nesting += 1
 	defer ps.nesting -= 1
 
-	if ps.nesting > MAX_NESTING {
-		parse_error(
-			ps,
-			ps.tokens[ps.tok].file,
-			ps.tokens[ps.tok].line,
-			"The code is nested too deeply, the limit is %d levels",
-			MAX_NESTING,
-		)
-		ps.tok = len(ps.tokens) - 1
+	if nested_too_deeply(ps) {
 		return 0
 	}
 
@@ -1156,7 +1111,7 @@ parse_args :: proc(ps: ^Parser, e: ^Ast_Expr) {
 	for !ps.panicking {
 		if count >= MAX_CALL_ARGS {
 			t := ps.tokens[ps.tok]
-			parse_error(ps, t.file, t.line, "Too many arguments")
+			parse_error(ps, t.pos, "Too many arguments")
 			return
 		}
 
@@ -1213,19 +1168,10 @@ parse_primary :: proc(ps: ^Parser) -> Ast_Expr_Index {
 
 	#partial switch tok.kind {
 	case .Int_Lit, .Uint_Lit:
-		value: u64
-		value_ok: bool
-
-		if len(tok.text) > 2 && (tok.text[1] == 'x' || tok.text[1] == 'X') {
-			value, value_ok = strconv.parse_u64_of_base(tok.text[2:], 16)
-		} else if len(tok.text) > 1 && tok.text[0] == '0' {
-			value, value_ok = strconv.parse_u64_of_base(tok.text[1:], 8)
-		} else {
-			value, value_ok = strconv.parse_u64_of_base(tok.text, 10)
-		}
+		value, value_ok := parse_int_text(tok.text)
 
 		if !value_ok || value > 0xffffffff {
-			parse_error(ps, tok.file, tok.line, "'%s' is not a valid integer", tok.text)
+			parse_error(ps, tok.pos, "'%s' is not a valid integer", tok.text)
 			return 0
 		}
 
@@ -1245,7 +1191,7 @@ parse_primary :: proc(ps: ^Parser) -> Ast_Expr_Index {
 		value, value_ok := strconv.parse_f64(tok.text)
 
 		if !value_ok {
-			parse_error(ps, tok.file, tok.line, "'%s' is not a valid number", tok.text)
+			parse_error(ps, tok.pos, "'%s' is not a valid number", tok.text)
 			return 0
 		}
 
@@ -1293,10 +1239,10 @@ parse_primary :: proc(ps: ^Parser) -> Ast_Expr_Index {
 
 	if tok.kind == .EOF {
 		last := ps.tokens[max(ps.tok - 1, 0)]
-		parse_error(ps, last.file, last.line, "Expected an expression but the file ended")
+		parse_error(ps, last.pos, "Expected an expression but the file ended")
 		return 0
 	}
 
-	parse_error(ps, tok.file, tok.line, "Expected an expression but found '%s'", tok.text)
+	parse_error(ps, tok.pos, "Expected an expression but found '%s'", tok.text)
 	return 0
 }

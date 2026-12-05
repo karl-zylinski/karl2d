@@ -123,8 +123,7 @@ Dx_Local :: struct {
 
 Dx_Marker :: struct {
 	code_index: int,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 }
 
 Dx :: struct {
@@ -182,18 +181,18 @@ dx_close_locals :: proc(g: ^Dx, first: int, last: int) {
 	}
 }
 
-dx_mark :: proc(g: ^Dx, file: u16, line: i32) {
-	if line <= 0 {
+dx_mark :: proc(g: ^Dx, pos: Pos) {
+	if pos.line <= 0 {
 		return
 	}
 
-	if file == g.mark_file && line == g.mark_line {
+	if pos.file == g.mark_file && pos.line == g.mark_line {
 		return
 	}
 
-	g.mark_file = file
-	g.mark_line = line
-	append(&g.markers, Dx_Marker { len(g.code), file, line })
+	g.mark_file = pos.file
+	g.mark_line = pos.line
+	append(&g.markers, Dx_Marker { len(g.code), pos })
 }
 
 dx_regs :: proc(g: ^Dx, t: Type_Index) -> u32 {
@@ -859,7 +858,7 @@ dx_stmts :: proc(g: ^Dx, first: Stmt_Index) {
 		mark := g.top
 
 		if st.kind != .Block {
-			dx_mark(g, st.file, st.line)
+			dx_mark(g, st.pos)
 		}
 
 		switch st.kind {
@@ -1126,7 +1125,7 @@ dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	dx_stmts(g, pg.stmts[f.body].first)
 	pop(&g.frames)
 	dx_close_locals(g, params_first_local, len(g.locals))
-	dx_mark(g, call_file, call_line)
+	dx_mark(g, { call_file, call_line })
 
 	if frame.wrap {
 		dx_bare(g, DX_BREAK)
@@ -1240,7 +1239,7 @@ emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -
 	g.markers = make([dynamic]Dx_Marker, 0, 256, pg.allocator)
 	g.locals = make([dynamic]Dx_Local, 0, 64, pg.allocator)
 	main_func := pg.funcs[pg.main_funcs[stage]]
-	append(&g.markers, Dx_Marker { 0, main_func.file, main_func.line })
+	append(&g.markers, Dx_Marker { 0, main_func.pos })
 	g.mark_file = main_func.file
 	g.mark_line = main_func.line
 	inputs := make([dynamic]Dx_Signature_Element, 0, 16, pg.allocator)
@@ -1365,13 +1364,13 @@ emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -
 		}
 
 		mark := g.top
-		dx_mark(g, v.file, v.line)
+		dx_mark(g, v.pos)
 		dx_copy(g, g.var_values[d.index], dx_expr(g, v.init))
 		g.top = mark
 	}
 
 	main := pg.funcs[pg.main_funcs[stage]]
-	dx_mark(g, main.file, main.line)
+	dx_mark(g, main.pos)
 	append(&g.frames, Dx_Frame {})
 	dx_stmts(g, pg.stmts[main.body].first)
 	dx_epilogue(g)
@@ -1606,7 +1605,7 @@ emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -
 
 		append(
 			&lines,
-			Spdb_Line { u32(body_start + at) * 4, g.markers[marker].file, g.markers[marker].line },
+			Spdb_Line { u32(body_start + at) * 4, g.markers[marker].pos },
 		)
 		at += int(g.code[at] >> 24 & 0x7f)
 	}

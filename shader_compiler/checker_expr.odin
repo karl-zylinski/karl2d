@@ -31,16 +31,14 @@ new_literal :: proc(
 	type: Type_Index,
 	ival: i64,
 	fval: f64,
-	file: u16,
-	line: i32,
+	pos: Pos,
 ) -> Expr_Index {
 	return new_expr(pg, Expr {
 		kind = .Literal,
 		type = type,
 		ival = ival,
 		fval = fval,
-		file = file,
-		line = line,
+		pos = pos,
 	})
 }
 
@@ -116,7 +114,7 @@ make_cast :: proc(pg: ^Program, e: Expr_Index, to: Type_Index) -> Expr_Index {
 
 	if ex.kind == .Literal && to_type.kind == .Scalar {
 		ival, fval := fold_cast(pg, e, to_type.scalar)
-		return new_literal(pg, to, ival, fval, ex.file, ex.line)
+		return new_literal(pg, to, ival, fval, ex.pos)
 	}
 
 	args_start := i32(len(pg.expr_args))
@@ -127,8 +125,7 @@ make_cast :: proc(pg: ^Program, e: Expr_Index, to: Type_Index) -> Expr_Index {
 		type = to,
 		args_start = args_start,
 		args_count = 1,
-		file = ex.file,
-		line = ex.line,
+		pos = ex.pos,
 	})
 }
 
@@ -175,8 +172,7 @@ convert_to :: proc(ch: ^Checker, e: Expr_Index, to: Type_Index, what: string) ->
 	if !can_convert(pg, ex.type, to) {
 		check_error(
 			ch,
-			ex.file,
-			ex.line,
+			ex.pos,
 			"Cannot convert %s from '%s' to '%s'",
 			what,
 			type_name(pg, ex.type),
@@ -204,13 +200,23 @@ binary_types :: proc(
 	b := pg.types[tb]
 
 	#partial switch op {
-	case .Plus, .Minus, .Star, .Slash:
-		if !type_is_numeric(pg, ta) {
-			return
-		}
+	case .Plus, .Minus, .Star, .Slash, .Percent, .Amp, .Pipe, .Caret:
+		if op == .Plus || op == .Minus || op == .Star || op == .Slash {
+			if !type_is_numeric(pg, ta) || !type_is_numeric(pg, tb) {
+				return
+			}
+		} else {
+			if !type_is_scalar_or_vector(pg, ta) || !type_is_scalar_or_vector(pg, tb) {
+				return
+			}
 
-		if !type_is_numeric(pg, tb) {
-			return
+			if a.scalar != .Int && a.scalar != .Uint {
+				return
+			}
+
+			if b.scalar != .Int && b.scalar != .Uint {
+				return
+			}
 		}
 
 		common := scalar_rank(a.scalar) > scalar_rank(b.scalar) ? a.scalar : b.scalar
@@ -241,40 +247,6 @@ binary_types :: proc(
 		}
 
 		res.result = a.kind == .Vector ? res.a : res.b
-		return res, true
-
-	case .Percent, .Amp, .Pipe, .Caret:
-		if !type_is_scalar_or_vector(pg, ta) || !type_is_scalar_or_vector(pg, tb) {
-			return
-		}
-
-		if a.scalar != .Int && a.scalar != .Uint {
-			return
-		}
-
-		if b.scalar != .Int && b.scalar != .Uint {
-			return
-		}
-
-		common := scalar_rank(a.scalar) > scalar_rank(b.scalar) ? a.scalar : b.scalar
-		res.a = retype(pg, ta, common)
-		res.b = retype(pg, tb, common)
-
-		if a.kind == .Scalar {
-			res.result = res.b
-			return res, true
-		}
-
-		if b.kind == .Scalar {
-			res.result = res.a
-			return res, true
-		}
-
-		if a.size != b.size {
-			return
-		}
-
-		res.result = res.a
 		return res, true
 
 	case .Shl, .Shr:
@@ -475,7 +447,7 @@ fold_binary :: proc(
 		return
 	}
 
-	return new_literal(pg, result_type, ival, fval, ea.file, ea.line), true
+	return new_literal(pg, result_type, ival, fval, ea.pos), true
 }
 
 check_binary :: proc(ch: ^Checker, op_tok: Token, a: Operand, b: Operand) -> Operand {
@@ -492,8 +464,7 @@ check_binary :: proc(ch: ^Checker, op_tok: Token, a: Operand, b: Operand) -> Ope
 	if !types_ok {
 		check_error(
 			ch,
-			op_tok.file,
-			op_tok.line,
+			op_tok.pos,
 			"Operator '%s' cannot be used with '%s' and '%s'",
 			op_tok.text,
 			type_name(pg, ta),
@@ -516,8 +487,7 @@ check_binary :: proc(ch: ^Checker, op_tok: Token, a: Operand, b: Operand) -> Ope
 		type = types.result,
 		a = ca,
 		b = cb,
-		file = op_tok.file,
-		line = op_tok.line,
+		pos = op_tok.pos,
 	})
 
 	return { e, a.mode == .Constant && b.mode == .Constant ? .Constant : .Value }
@@ -598,20 +568,14 @@ check_assign :: proc(ch: ^Checker, op_tok: Token, lhs: Operand, rhs: Operand) ->
 	}
 
 	if !is_assignable(lhs.mode) {
-		check_error(
-			ch,
-			op_tok.file,
-			op_tok.line,
-			"The left side of '%s' cannot be assigned to",
-			op_tok.text,
-		)
+		check_error(ch, op_tok.pos, "The left side of '%s' cannot be assigned to", op_tok.text)
 		return {}
 	}
 
 	lhs_type := pg.exprs[lhs.expr].type
 
 	if type_contains_sampler(pg, lhs_type) {
-		check_error(ch, op_tok.file, op_tok.line, "A sampler2D cannot be assigned to")
+		check_error(ch, op_tok.pos, "A sampler2D cannot be assigned to")
 		return {}
 	}
 
@@ -627,8 +591,7 @@ check_assign :: proc(ch: ^Checker, op_tok: Token, lhs: Operand, rhs: Operand) ->
 		if !types_ok || types.a != lhs_type || types.result != lhs_type {
 			check_error(
 				ch,
-				op_tok.file,
-				op_tok.line,
+				op_tok.pos,
 				"Operator '%s' cannot be used with '%s' and '%s'",
 				op_tok.text,
 				type_name(pg, lhs_type),
@@ -650,8 +613,7 @@ check_assign :: proc(ch: ^Checker, op_tok: Token, lhs: Operand, rhs: Operand) ->
 		type = lhs_type,
 		a = lhs.expr,
 		b = value,
-		file = op_tok.file,
-		line = op_tok.line,
+		pos = op_tok.pos,
 	})
 
 	return { e, .Value }
@@ -668,16 +630,16 @@ check_expr :: proc(ch: ^Checker, e: Ast_Expr_Index) -> Operand {
 		return {}
 
 	case .Int_Literal:
-		result = { new_literal(pg, T_INT, ex.ival, 0, tok.file, tok.line), .Constant }
+		result = { new_literal(pg, T_INT, ex.ival, 0, tok.pos), .Constant }
 
 	case .Uint_Literal:
-		result = { new_literal(pg, T_UINT, ex.ival, 0, tok.file, tok.line), .Constant }
+		result = { new_literal(pg, T_UINT, ex.ival, 0, tok.pos), .Constant }
 
 	case .Float_Literal:
-		result = { new_literal(pg, T_FLOAT, 0, ex.fval, tok.file, tok.line), .Constant }
+		result = { new_literal(pg, T_FLOAT, 0, ex.fval, tok.pos), .Constant }
 
 	case .Bool_Literal:
-		result = { new_literal(pg, T_BOOL, ex.ival, 0, tok.file, tok.line), .Constant }
+		result = { new_literal(pg, T_BOOL, ex.ival, 0, tok.pos), .Constant }
 
 	case .Name:
 		result = check_name(ch, tok)
@@ -720,8 +682,7 @@ check_expr :: proc(ch: ^Checker, e: Ast_Expr_Index) -> Operand {
 			type = pg.exprs[b.expr].type,
 			a = a.expr,
 			b = b.expr,
-			file = tok.file,
-			line = tok.line,
+			pos = tok.pos,
 		})
 
 		result = { comma, .Value }
@@ -755,7 +716,7 @@ check_ternary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	}
 
 	if pg.exprs[cond.expr].type != T_BOOL {
-		check_error(ch, tok.file, tok.line, "The condition of '?' must be a bool")
+		check_error(ch, tok.pos, "The condition of '?' must be a bool")
 		return {}
 	}
 
@@ -771,8 +732,7 @@ check_ternary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	} else {
 		check_error(
 			ch,
-			tok.file,
-			tok.line,
+			tok.pos,
 			"The two results of '?' have different types: '%s' and '%s'",
 			type_name(pg, ta),
 			type_name(pg, tb),
@@ -786,8 +746,7 @@ check_ternary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		a = cond.expr,
 		b = a,
 		c = b,
-		file = tok.file,
-		line = tok.line,
+		pos = tok.pos,
 	})
 
 	all_constant := cond.mode == .Constant && a_op.mode == .Constant && b_op.mode == .Constant
@@ -815,8 +774,7 @@ check_unary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		if !type_is_numeric(pg, ea.type) {
 			check_error(
 				ch,
-				tok.file,
-				tok.line,
+				tok.pos,
 				"Operator '%s' cannot be used with '%s'",
 				tok.text,
 				type_name(pg, ea.type),
@@ -830,11 +788,11 @@ check_unary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 
 		if ea.kind == .Literal {
 			if ty.scalar == .Float {
-				return { new_literal(pg, ea.type, 0, -ea.fval, tok.file, tok.line), .Constant }
+				return { new_literal(pg, ea.type, 0, -ea.fval, tok.pos), .Constant }
 			}
 
 			if ty.scalar == .Int {
-				negated := new_literal(pg, ea.type, i64(-i32(ea.ival)), 0, tok.file, tok.line)
+				negated := new_literal(pg, ea.type, i64(-i32(ea.ival)), 0, tok.pos)
 				return { negated, .Constant }
 			}
 		}
@@ -843,8 +801,7 @@ check_unary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		if ea.type != T_BOOL {
 			check_error(
 				ch,
-				tok.file,
-				tok.line,
+				tok.pos,
 				"Operator '!' needs a bool but got '%s'",
 				type_name(pg, ea.type),
 			)
@@ -852,7 +809,7 @@ check_unary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		}
 
 		if ea.kind == .Literal {
-			inverted := new_literal(pg, T_BOOL, ea.ival != 0 ? 0 : 1, 0, tok.file, tok.line)
+			inverted := new_literal(pg, T_BOOL, ea.ival != 0 ? 0 : 1, 0, tok.pos)
 			return { inverted, .Constant }
 		}
 
@@ -860,8 +817,7 @@ check_unary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		if !type_is_scalar_or_vector(pg, ea.type) || (ty.scalar != .Int && ty.scalar != .Uint) {
 			check_error(
 				ch,
-				tok.file,
-				tok.line,
+				tok.pos,
 				"Operator '~' needs an integer but got '%s'",
 				type_name(pg, ea.type),
 			)
@@ -870,7 +826,7 @@ check_unary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 
 	case .Inc, .Dec:
 		if !type_is_numeric(pg, ea.type) || !is_assignable(operand.mode) {
-			check_error(ch, tok.file, tok.line, "Operator '%s' needs a numeric variable", tok.text)
+			check_error(ch, tok.pos, "Operator '%s' needs a numeric variable", tok.text)
 			return {}
 		}
 
@@ -883,8 +839,7 @@ check_unary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		op = k,
 		type = ea.type,
 		a = a,
-		file = tok.file,
-		line = tok.line,
+		pos = tok.pos,
 	})
 
 	return { e, mode }
@@ -900,7 +855,7 @@ check_postfix :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	}
 
 	if !type_is_numeric(pg, pg.exprs[operand.expr].type) || !is_assignable(operand.mode) {
-		check_error(ch, tok.file, tok.line, "Operator '%s' needs a numeric variable", tok.text)
+		check_error(ch, tok.pos, "Operator '%s' needs a numeric variable", tok.text)
 		return {}
 	}
 
@@ -912,8 +867,7 @@ check_postfix :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		postfix = true,
 		type = pg.exprs[operand.expr].type,
 		a = operand.expr,
-		file = tok.file,
-		line = tok.line,
+		pos = tok.pos,
 	})
 
 	return { e, .Value }
@@ -953,13 +907,7 @@ check_index :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	idx_type := pg.exprs[idx].type
 
 	if idx_type != T_INT && idx_type != T_UINT {
-		check_error(
-			ch,
-			tok.file,
-			tok.line,
-			"An index must be an int but got '%s'",
-			type_name(pg, idx_type),
-		)
+		check_error(ch, tok.pos, "An index must be an int but got '%s'", type_name(pg, idx_type))
 		return {}
 	}
 
@@ -981,27 +929,14 @@ check_index :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		limit = int(base.size)
 
 	case:
-		check_error(
-			ch,
-			tok.file,
-			tok.line,
-			"'%s' cannot be indexed",
-			type_name(pg, pg.exprs[e].type),
-		)
+		check_error(ch, tok.pos, "'%s' cannot be indexed", type_name(pg, pg.exprs[e].type))
 		return {}
 	}
 
 	idx_expr := pg.exprs[idx]
 
 	if idx_expr.kind == .Literal && (idx_expr.ival < 0 || int(idx_expr.ival) >= limit) {
-		check_error(
-			ch,
-			tok.file,
-			tok.line,
-			"Index %d is out of range, the size is %d",
-			idx_expr.ival,
-			limit,
-		)
+		check_error(ch, tok.pos, "Index %d is out of range, the size is %d", idx_expr.ival, limit)
 		return {}
 	}
 
@@ -1011,12 +946,7 @@ check_index :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	   ch.stage == .Fragment &&
 	   root.kind == .Var &&
 	   pg.vars[root.var].kind == .Output {
-		check_error(
-			ch,
-			tok.file,
-			tok.line,
-			"The fragment output can only be indexed with a constant",
-		)
+		check_error(ch, tok.pos, "The fragment output can only be indexed with a constant")
 		return {}
 	}
 
@@ -1025,8 +955,7 @@ check_index :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		type = result,
 		a = e,
 		b = idx,
-		file = tok.file,
-		line = tok.line,
+		pos = tok.pos,
 	})
 
 	mode := Operand_Mode.Value
@@ -1055,8 +984,7 @@ check_length :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	if base.kind != .Array && base.kind != .Vector && base.kind != .Matrix {
 		check_error(
 			ch,
-			name.file,
-			name.line,
+			name.pos,
 			"'%s' has no field called '%s'",
 			type_name(pg, base_type),
 			name.text,
@@ -1069,8 +997,7 @@ check_length :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		T_INT,
 		base.kind == .Array ? i64(base.len) : i64(base.size),
 		0,
-		name.file,
-		name.line,
+		name.pos,
 	)
 
 	return { length, .Constant }
@@ -1100,14 +1027,7 @@ check_field :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		}
 
 		if field == -1 {
-			check_error(
-				ch,
-				name.file,
-				name.line,
-				"'%s' has no field called '%s'",
-				base.name,
-				name.text,
-			)
+			check_error(ch, name.pos, "'%s' has no field called '%s'", base.name, name.text)
 			return {}
 		}
 
@@ -1116,8 +1036,7 @@ check_field :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 			type = base.fields[field].type,
 			a = e,
 			field = i32(field),
-			file = name.file,
-			line = name.line,
+			pos = name.pos,
 		})
 
 		mode := Operand_Mode.Value
@@ -1132,8 +1051,7 @@ check_field :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	if base.kind != .Vector || len(name.text) > 4 {
 		check_error(
 			ch,
-			name.file,
-			name.line,
+			name.pos,
 			"'%s' has no field called '%s'",
 			type_name(pg, base_type),
 			name.text,
@@ -1146,8 +1064,7 @@ check_field :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		a = e,
 		swizzle_count = u8(len(name.text)),
 		type = type_vec(base.scalar, len(name.text)),
-		file = name.file,
-		line = name.line,
+		pos = name.pos,
 	}
 
 	first_set: u8
@@ -1160,14 +1077,7 @@ check_field :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		}
 
 		if !sw_ok || set != first_set || index >= base.size {
-			check_error(
-				ch,
-				name.file,
-				name.line,
-				"'%s' is not a valid swizzle of '%s'",
-				name.text,
-				base.name,
-			)
+			check_error(ch, name.pos, "'%s' is not a valid swizzle of '%s'", name.text, base.name)
 			return {}
 		}
 
@@ -1221,21 +1131,6 @@ check_args :: proc(
 	return int(ex.args_count), all_constant, all_valid
 }
 
-check_sampler_args :: proc(ch: ^Checker, args: []Expr_Index) -> bool {
-	pg := ch.pg
-
-	for a in args {
-		arg := pg.exprs[a]
-
-		if arg.type == T_SAMPLER_2D && arg.kind != .Var {
-			check_error(ch, arg.file, arg.line, "A sampler2D must be passed by its name")
-			return false
-		}
-	}
-
-	return true
-}
-
 store_args :: proc(pg: ^Program, args: []Expr_Index) -> (start: i32, count: i32) {
 	start = i32(len(pg.expr_args))
 	append(&pg.expr_args, ..args)
@@ -1246,7 +1141,7 @@ check_name :: proc(ch: ^Checker, tok: Token) -> Operand {
 	pg := ch.pg
 
 	if _, is_type := lookup_type(ch, tok); is_type {
-		check_error(ch, tok.file, tok.line, "Expected '(' after the type '%s'", tok.text)
+		check_error(ch, tok.pos, "Expected '(' after the type '%s'", tok.text)
 		return {}
 	}
 
@@ -1258,7 +1153,7 @@ check_name :: proc(ch: ^Checker, tok: Token) -> Operand {
 	}
 
 	if found && s.kind == .Func {
-		check_error(ch, tok.file, tok.line, "'%s' is a function, so it needs '(...)'", tok.text)
+		check_error(ch, tok.pos, "'%s' is a function, so it needs '(...)'", tok.text)
 		return {}
 	}
 
@@ -1270,11 +1165,11 @@ check_name :: proc(ch: ^Checker, tok: Token) -> Operand {
 
 	if v == 0 {
 		if is_unsupported_type_name(tok.text) {
-			check_error(ch, tok.file, tok.line, "The type '%s' is not supported", tok.text)
+			check_error(ch, tok.pos, "The type '%s' is not supported", tok.text)
 			return {}
 		}
 
-		check_error(ch, tok.file, tok.line, "'%s' is not declared", tok.text)
+		check_error(ch, tok.pos, "'%s' is not declared", tok.text)
 		return {}
 	}
 
@@ -1282,19 +1177,18 @@ check_name :: proc(ch: ^Checker, tok: Token) -> Operand {
 
 	if var.is_const && var.init != 0 && pg.exprs[var.init].kind == .Literal {
 		value := pg.exprs[var.init]
-		return { new_literal(pg, var.type, value.ival, value.fval, tok.file, tok.line), .Constant }
+		return { new_literal(pg, var.type, value.ival, value.fval, tok.pos), .Constant }
 	}
 
 	e := new_expr(pg, Expr {
 		kind = .Var,
 		type = var.type,
 		var = v,
-		file = tok.file,
-		line = tok.line,
+		pos = tok.pos,
 	})
 
 	if var.kind == .Builtin || (var.kind == .Global && var.init != 0) {
-		record_ref(ch, { .Var, i32(v) }, tok.file, tok.line)
+		record_ref(ch, { .Var, i32(v) }, tok.pos)
 	}
 
 	mode := Operand_Mode.Value
@@ -1363,32 +1257,10 @@ lookup_builtin_var :: proc(ch: ^Checker, tok: Token) -> Var_Index {
 check_array_construct :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	pg := ch.pg
 	tok := ex.tok
-	base_type, is_type := lookup_type(ch, tok)
+	type := check_type(ch, Ast_Type { name = tok, size = ex.unsized ? 0 : ex.a })
 
-	if !is_type {
-		if is_unsupported_type_name(tok.text) {
-			check_error(ch, tok.file, tok.line, "The type '%s' is not supported", tok.text)
-		} else {
-			check_error(ch, tok.file, tok.line, "'%s' is not a known type", tok.text)
-		}
-
+	if type == T_NONE {
 		return {}
-	}
-
-	if base_type == T_NONE {
-		return {}
-	}
-
-	type := base_type
-
-	if !ex.unsized {
-		length := check_const_int(ch, ex.a, "an array size")
-
-		if length == 0 {
-			return {}
-		}
-
-		type = type_array(pg, base_type, length)
 	}
 
 	args: [MAX_CALL_ARGS]Expr_Index
@@ -1400,7 +1272,7 @@ check_array_construct :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	}
 
 	if ex.unsized {
-		type = type_array(pg, base_type, count)
+		type = type_array(pg, type, count)
 	}
 
 	return check_construct(ch, tok, type, args[:count], all_constant)
@@ -1419,14 +1291,14 @@ check_construct :: proc(
 	mode := all_constant ? Operand_Mode.Constant : Operand_Mode.Value
 
 	if count == 0 {
-		check_error(ch, tok.file, tok.line, "'%s(...)' needs at least one value", tok.text)
+		check_error(ch, tok.pos, "'%s(...)' needs at least one value", tok.text)
 		return {}
 	}
 
 	switch ty.kind {
 	case .Scalar:
 		if count != 1 {
-			check_error(ch, tok.file, tok.line, "'%s(...)' takes exactly one value", tok.text)
+			check_error(ch, tok.pos, "'%s(...)' takes exactly one value", tok.text)
 			return {}
 		}
 
@@ -1438,14 +1310,12 @@ check_construct :: proc(
 				a = args[0],
 				swizzle_count = 1,
 				type = type_vec(arg_type.scalar, 1),
-				file = tok.file,
-				line = tok.line,
+				pos = tok.pos,
 			})
 		} else if arg_type.kind != .Scalar {
 			check_error(
 				ch,
-				tok.file,
-				tok.line,
+				tok.pos,
 				"Cannot make a '%s' from a '%s'",
 				tok.text,
 				type_name(pg, pg.exprs[args[0]].type),
@@ -1462,11 +1332,11 @@ check_construct :: proc(
 			arg_type_idx := pg.exprs[args[i]].type
 			arg_type := pg.types[arg_type_idx]
 
-			if arg_type.kind != .Scalar && arg_type.kind != .Vector && arg_type.kind != .Matrix {
+			if (arg_type.kind != .Scalar && arg_type.kind != .Vector && arg_type.kind != .Matrix) ||
+			   (arg_type.kind == .Matrix && ty.scalar != .Float) {
 				check_error(
 					ch,
-					tok.file,
-					tok.line,
+					tok.pos,
 					"Cannot use a '%s' to make a '%s'",
 					type_name(pg, arg_type_idx),
 					tok.text,
@@ -1475,29 +1345,17 @@ check_construct :: proc(
 			}
 
 			if total >= int(ty.size) {
-				check_error(ch, tok.file, tok.line, "Too many values for '%s'", tok.text)
+				check_error(ch, tok.pos, "Too many values for '%s'", tok.text)
 				return {}
 			}
 
 			total += type_component_count(pg, arg_type_idx)
 
-			if arg_type.kind == .Matrix && ty.scalar != .Float {
-				check_error(
-					ch,
-					tok.file,
-					tok.line,
-					"Cannot use a '%s' to make a '%s'",
-					type_name(pg, arg_type_idx),
-					tok.text,
-				)
-				return {}
-			}
-
 			args[i] = make_cast(pg, args[i], retype(pg, arg_type_idx, ty.scalar))
 		}
 
 		if total < int(ty.size) && !(count == 1 && total == 1) {
-			check_error(ch, tok.file, tok.line, "Too few values for '%s'", tok.text)
+			check_error(ch, tok.pos, "Too few values for '%s'", tok.text)
 			return {}
 		}
 
@@ -1517,8 +1375,7 @@ check_construct :: proc(
 			if arg_type.kind != .Scalar && arg_type.kind != .Vector {
 				check_error(
 					ch,
-					tok.file,
-					tok.line,
+					tok.pos,
 					"Cannot use a '%s' to make a '%s'",
 					type_name(pg, arg_type_idx),
 					tok.text,
@@ -1533,8 +1390,7 @@ check_construct :: proc(
 		if total != int(ty.size) * int(ty.size) && !(count == 1 && total == 1) {
 			check_error(
 				ch,
-				tok.file,
-				tok.line,
+				tok.pos,
 				"'%s' needs %d values but got %d",
 				tok.text,
 				int(ty.size) * int(ty.size),
@@ -1547,8 +1403,7 @@ check_construct :: proc(
 		if count != len(ty.fields) {
 			check_error(
 				ch,
-				tok.file,
-				tok.line,
+				tok.pos,
 				"'%s' has %d fields but got %d values",
 				tok.text,
 				len(ty.fields),
@@ -1563,14 +1418,7 @@ check_construct :: proc(
 
 	case .Array:
 		if count != int(ty.len) {
-			check_error(
-				ch,
-				tok.file,
-				tok.line,
-				"The array has %d elements but got %d values",
-				ty.len,
-				count,
-			)
+			check_error(ch, tok.pos, "The array has %d elements but got %d values", ty.len, count)
 			return {}
 		}
 
@@ -1579,7 +1427,7 @@ check_construct :: proc(
 		}
 
 	case .None, .Void, .Sampler_2D:
-		check_error(ch, tok.file, tok.line, "'%s' cannot be constructed", tok.text)
+		check_error(ch, tok.pos, "'%s' cannot be constructed", tok.text)
 		return {}
 	}
 
@@ -1596,8 +1444,7 @@ check_construct :: proc(
 		type = type,
 		args_start = args_start,
 		args_count = args_count,
-		file = tok.file,
-		line = tok.line,
+		pos = tok.pos,
 	})
 
 	return { e, mode }
@@ -1636,8 +1483,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	if is_var {
 		check_error(
 			ch,
-			tok.file,
-			tok.line,
+			tok.pos,
 			"'%s' is a variable here, so it cannot be called. A variable with the same " +
 			"name as a function hides the function",
 			tok.text,
@@ -1651,8 +1497,13 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		return {}
 	}
 
-	if !check_sampler_args(ch, args[:count]) {
-		return {}
+	for a in args[:count] {
+		arg := pg.exprs[a]
+
+		if arg.type == T_SAMPLER_2D && arg.kind != .Var {
+			check_error(ch, arg.pos, "A sampler2D must be passed by its name")
+			return {}
+		}
 	}
 
 	found_name := false
@@ -1713,13 +1564,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		f := pg.funcs[match]
 
 		if match == ch.cur_func {
-			check_error(
-				ch,
-				tok.file,
-				tok.line,
-				"'%s' calls itself, recursion is not allowed",
-				tok.text,
-			)
+			check_error(ch, tok.pos, "'%s' calls itself, recursion is not allowed", tok.text)
 			return {}
 		}
 
@@ -1730,8 +1575,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 				if !is_assignable(modes[p_idx]) {
 					check_error(
 						ch,
-						tok.file,
-						tok.line,
+						tok.pos,
 						"Argument %d of '%s' must be a variable that can be written to",
 						p_idx + 1,
 						tok.text,
@@ -1747,7 +1591,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		}
 
 		args_start, args_count := store_args(pg, args[:count])
-		record_ref(ch, { .Func, i32(match) }, tok.file, tok.line)
+		record_ref(ch, { .Func, i32(match) }, tok.pos)
 
 		call := new_expr(pg, Expr {
 			kind = .Call,
@@ -1755,8 +1599,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 			func = match,
 			args_start = args_start,
 			args_count = args_count,
-			file = tok.file,
-			line = tok.line,
+			pos = tok.pos,
 		})
 
 		return { call, .Value }
@@ -1779,8 +1622,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 
 		check_error(
 			ch,
-			tok.file,
-			tok.line,
+			tok.pos,
 			"No version of '%s' takes the arguments (%s)",
 			tok.text,
 			strings.to_string(given),
@@ -1791,7 +1633,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	builtin := known_names[tok.known].builtin
 
 	if builtin == .None {
-		check_error(ch, tok.file, tok.line, "'%s' is not a known function", tok.text)
+		check_error(ch, tok.pos, "'%s' is not a known function", tok.text)
 		return {}
 	}
 
@@ -1808,7 +1650,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	}
 
 	if builtin == .DFdx || builtin == .DFdy || builtin == .Fwidth {
-		record_ref(ch, { .Fragment_Only, i32(builtin) }, tok.file, tok.line)
+		record_ref(ch, { .Fragment_Only, i32(builtin) }, tok.pos)
 	}
 
 	if builtin == .DFdy {
@@ -1827,8 +1669,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		builtin = builtin,
 		args_start = args_start,
 		args_count = args_count,
-		file = tok.file,
-		line = tok.line,
+		pos = tok.pos,
 	})
 
 	mode := all_constant ? Operand_Mode.Constant : Operand_Mode.Value
@@ -1875,7 +1716,7 @@ fold_builtin :: proc(
 		case: return 0, false
 		}
 
-		return new_literal(pg, type, 0, f64(r), tok.file, tok.line), true
+		return new_literal(pg, type, 0, f64(r), tok.pos), true
 	}
 
 	if scalar == .Int {
@@ -1892,7 +1733,7 @@ fold_builtin :: proc(
 		case: return 0, false
 		}
 
-		return new_literal(pg, type, i64(r), 0, tok.file, tok.line), true
+		return new_literal(pg, type, i64(r), 0, tok.pos), true
 	}
 
 	if scalar == .Uint {
@@ -1907,7 +1748,7 @@ fold_builtin :: proc(
 		case: return 0, false
 		}
 
-		return new_literal(pg, type, i64(r), 0, tok.file, tok.line), true
+		return new_literal(pg, type, i64(r), 0, tok.pos), true
 	}
 
 	return 0, false
@@ -1925,12 +1766,12 @@ check_const_int :: proc(ch: ^Checker, e: Ast_Expr_Index, what: string) -> int {
 	ex := pg.exprs[value]
 
 	if ex.kind != .Literal || (ex.type != T_INT && ex.type != T_UINT) {
-		check_error(ch, tok.file, tok.line, "Expected %s that is a constant integer", what)
+		check_error(ch, tok.pos, "Expected %s that is a constant integer", what)
 		return 0
 	}
 
 	if ex.ival <= 0 || ex.ival > i64(max(i32)) {
-		check_error(ch, tok.file, tok.line, "%d is not valid as %s", ex.ival, what)
+		check_error(ch, tok.pos, "%d is not valid as %s", ex.ival, what)
 		return 0
 	}
 

@@ -55,8 +55,7 @@ Ref_Node :: struct {
 
 Ref :: struct {
 	to: Ref_Node,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 }
 
 Ref_Range :: struct {
@@ -91,9 +90,9 @@ check :: proc(
 	return !ch.failed
 }
 
-check_error :: proc(ch: ^Checker, file: u16, line: i32, format: string, args: ..any) {
+check_error :: proc(ch: ^Checker, pos: Pos, format: string, args: ..any) {
 	ch.failed = true
-	add_error(ch.errors, ch.pg.files, file, line, format, ..args)
+	add_error(ch.errors, ch.pg.files, pos, format, ..args)
 }
 
 check_stage :: proc(ch: ^Checker, ast: ^Ast, stage: Shader_Stage) {
@@ -136,8 +135,8 @@ pop_scope :: proc(ch: ^Checker) {
 	resize(&ch.symbols, pop(&ch.scope_marks))
 }
 
-record_ref :: proc(ch: ^Checker, to: Ref_Node, file: u16, line: i32) {
-	append(&ch.refs, Ref { to = to, file = file, line = line })
+record_ref :: proc(ch: ^Checker, to: Ref_Node, pos: Pos) {
+	append(&ch.refs, Ref { to = to, pos = pos })
 }
 
 lookup_symbol :: proc(ch: ^Checker, name: string) -> (Symbol, bool) {
@@ -166,29 +165,15 @@ declared_in_current_scope :: proc(ch: ^Checker, name: string, kind: Symbol_Kind)
 	return false
 }
 
-declare_global_symbol :: proc(ch: ^Checker, s: Symbol) {
-	if len(ch.scope_marks) == 0 {
-		append(&ch.symbols, s)
-		return
-	}
-
-	inject_at(&ch.symbols, ch.scope_marks[0], s)
-
-	for &mark in ch.scope_marks {
-		mark += 1
-	}
-}
-
 declare_var :: proc(ch: ^Checker, v: Var) -> Var_Index {
 	pg := ch.pg
 
 	if declared_in_current_scope(ch, v.name, .Var) {
-		check_error(ch, v.file, v.line, "'%s' is already declared", v.name)
+		check_error(ch, v.pos, "'%s' is already declared", v.name)
 		return 0
 	}
 
-	if is_reserved_name(v.name) {
-		check_error(ch, v.file, v.line, "'%s' cannot be used as a name, GLSL reserves it", v.name)
+	if !name_is_allowed(ch, Token { text = v.name, pos = v.pos }) {
 		return 0
 	}
 
@@ -197,8 +182,7 @@ declare_var :: proc(ch: ^Checker, v: Var) -> Var_Index {
 	if is_temp && type_register_count(pg, v.type) > MAX_VAR_REGISTERS {
 		check_error(
 			ch,
-			v.file,
-			v.line,
+			v.pos,
 			"'%s' is too big. A variable can use at most %d vec4 registers",
 			v.name,
 			MAX_VAR_REGISTERS,
@@ -246,7 +230,7 @@ check_location :: proc(ch: ^Checker, q: Ast_Qualifiers) -> i32 {
 
 	if ex.kind != .Literal || (ex.type != T_INT && ex.type != T_UINT) || ex.ival < 0 ||
 	   ex.ival > i64(max(i32)) {
-		check_error(ch, tok.file, tok.line, "Expected a constant integer")
+		check_error(ch, tok.pos, "Expected a constant integer")
 		return -1
 	}
 
@@ -260,9 +244,9 @@ check_type :: proc(ch: ^Checker, t: Ast_Type) -> Type_Index {
 
 	if !is_type {
 		if is_unsupported_type_name(tok.text) {
-			check_error(ch, tok.file, tok.line, "The type '%s' is not supported", tok.text)
+			check_error(ch, tok.pos, "The type '%s' is not supported", tok.text)
 		} else {
-			check_error(ch, tok.file, tok.line, "'%s' is not a known type", tok.text)
+			check_error(ch, tok.pos, "'%s' is not a known type", tok.text)
 		}
 
 		return T_NONE
@@ -302,36 +286,20 @@ RESERVED_WORDS :: []string {
 	"precise", "register",
 }
 
-reserved_names: [256]string
-
-reserved_name_slot :: proc "contextless" (name: string) -> u32 {
-	hash := u32(2166136261)
-
-	for i in 0..<len(name) {
-		hash = name_hash_step(hash, name[i])
-	}
-
-	slot := hash % 256
-
-	for reserved_names[slot] != "" && reserved_names[slot] != name {
-		slot = (slot + 1) % 256
-	}
-
-	return slot
-}
+reserved_names: Name_Table
 
 @(init)
 init_reserved_names :: proc "contextless" () {
 	for name in UNSUPPORTED_TYPE_NAMES {
-		reserved_names[reserved_name_slot(name)] = name
+		name_table_add(&reserved_names, name)
 	}
 
 	for name in RESERVED_WORDS {
-		reserved_names[reserved_name_slot(name)] = name
+		name_table_add(&reserved_names, name)
 	}
 
 	for t in BUILTIN_TYPES {
-		reserved_names[reserved_name_slot(t.name)] = t.name
+		name_table_add(&reserved_names, t.name)
 	}
 }
 
@@ -345,16 +313,17 @@ is_unsupported_type_name :: proc(name: string) -> bool {
 	return false
 }
 
-is_reserved_name :: proc(name: string) -> bool {
-	if len(name) >= 3 && name[:3] == "gl_" {
-		return true
+name_is_allowed :: proc(ch: ^Checker, tok: Token) -> bool {
+	name := tok.text
+	reserved := name_table_has(&reserved_names, name) ||
+	            (len(name) >= 3 && name[:3] == "gl_") ||
+	            (len(name) >= 7 && name[:7] == "karl2d_")
+
+	if reserved {
+		check_error(ch, tok.pos, "'%s' cannot be used as a name, GLSL reserves it", name)
 	}
 
-	if len(name) >= 7 && name[:7] == "karl2d_" {
-		return true
-	}
-
-	return reserved_names[reserved_name_slot(name)] != ""
+	return !reserved
 }
 
 check_array_suffix :: proc(
@@ -373,7 +342,7 @@ check_array_suffix :: proc(
 	}
 
 	if pg.types[type].kind == .Array {
-		check_error(ch, suffix.tok.file, suffix.tok.line, "Arrays of arrays are not supported")
+		check_error(ch, suffix.tok.pos, "Arrays of arrays are not supported")
 		return T_NONE, false
 	}
 
@@ -392,18 +361,11 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 	is_builtin_type := known_names[name.known].type != T_NONE
 
 	if is_builtin_type || declared_in_current_scope(ch, name.text, .Type) {
-		check_error(ch, name.file, name.line, "The type '%s' is already declared", name.text)
+		check_error(ch, name.pos, "The type '%s' is already declared", name.text)
 		return
 	}
 
-	if is_reserved_name(name.text) {
-		check_error(
-			ch,
-			name.file,
-			name.line,
-			"'%s' cannot be used as a name, GLSL reserves it",
-			name.text,
-		)
+	if !name_is_allowed(ch, name) {
 		declare_invalid(ch, .Type, name.text)
 		return
 	}
@@ -424,8 +386,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 		if unsized || field_type == T_VOID || type_contains_sampler(pg, field_type) {
 			check_error(
 				ch,
-				field_name.file,
-				field_name.line,
+				field_name.pos,
 				"The field '%s' has a type that cannot be used in a struct",
 				field_name.text,
 			)
@@ -433,14 +394,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 			return
 		}
 
-		if is_reserved_name(field_name.text) {
-			check_error(
-				ch,
-				field_name.file,
-				field_name.line,
-				"'%s' cannot be used as a name, GLSL reserves it",
-				field_name.text,
-			)
+		if !name_is_allowed(ch, field_name) {
 			declare_invalid(ch, .Type, name.text)
 			return
 		}
@@ -449,8 +403,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 			if f.name == field_name.text {
 				check_error(
 					ch,
-					field_name.file,
-					field_name.line,
+					field_name.pos,
 					"The field '%s' is already declared",
 					field_name.text,
 				)
@@ -463,7 +416,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 	}
 
 	if len(fields) == 0 {
-		check_error(ch, name.file, name.line, "The struct '%s' has no fields", name.text)
+		check_error(ch, name.pos, "The struct '%s' has no fields", name.text)
 		declare_invalid(ch, .Type, name.text)
 		return
 	}
@@ -550,8 +503,7 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 			if t.stages == { .Vertex, .Fragment } {
 				check_error(
 					ch,
-					name.file,
-					name.line,
+					name.pos,
 					"The struct '%s' is used by a uniform, so it must have the same fields in " +
 					"both shaders",
 					name.text,
@@ -565,7 +517,7 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 
 	for &f in fields {
 		field_size, field_align := type_std140_layout(pg, f.type)
-		offset = (offset + field_align - 1) / field_align * field_align
+		offset = align_up(offset, field_align)
 		f.offset = i32(offset)
 		offset += field_size
 	}
@@ -598,13 +550,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 		}
 
 		if unsized {
-			check_error(
-				ch,
-				member_name.file,
-				member_name.line,
-				"The array '%s' needs a size",
-				member_name.text,
-			)
+			check_error(ch, member_name.pos, "The array '%s' needs a size", member_name.text)
 			declare_invalid_uniform_block(ch, b)
 			return
 		}
@@ -612,8 +558,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 		if type_contains_sampler(pg, member_type) {
 			check_error(
 				ch,
-				member_name.file,
-				member_name.line,
+				member_name.pos,
 				"A sampler2D cannot be inside a uniform block. Declare it as 'uniform " +
 				"sampler2D %s;'",
 				member_name.text,
@@ -626,22 +571,9 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 			member_ok := true
 
 			if member_type == T_VOID {
-				check_error(
-					ch,
-					member_name.file,
-					member_name.line,
-					"'%s' cannot be void",
-					member_name.text,
-				)
+				check_error(ch, member_name.pos, "'%s' cannot be void", member_name.text)
 				member_ok = false
-			} else if is_reserved_name(member_name.text) {
-				check_error(
-					ch,
-					member_name.file,
-					member_name.line,
-					"'%s' cannot be used as a name, GLSL reserves it",
-					member_name.text,
-				)
+			} else if !name_is_allowed(ch, member_name) {
 				member_ok = false
 			}
 
@@ -649,8 +581,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 				if f.name == member_name.text {
 					check_error(
 						ch,
-						member_name.file,
-						member_name.line,
+						member_name.pos,
 						"The member '%s' is already declared",
 						member_name.text,
 					)
@@ -670,13 +601,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 	}
 
 	if len(fields) == 0 {
-		check_error(
-			ch,
-			b.name.file,
-			b.name.line,
-			"The uniform block '%s' has no members",
-			b.name.text,
-		)
+		check_error(ch, b.name.pos, "The uniform block '%s' has no members", b.name.text)
 		declare_invalid_uniform_block(ch, b)
 		return
 	}
@@ -694,13 +619,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 	_, is_type := lookup_type(ch, b.name)
 
 	if is_type {
-		check_error(
-			ch,
-			b.name.file,
-			b.name.line,
-			"The type '%s' is already declared",
-			b.name.text,
-		)
+		check_error(ch, b.name.pos, "The type '%s' is already declared", b.name.text)
 		declare_invalid(ch, .Var, b.instance.text)
 		return
 	}
@@ -724,36 +643,48 @@ declare_invalid_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 	}
 }
 
-check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
+check_var_type_and_init :: proc(
+	ch: ^Checker,
+	v: Ast_Var,
+) -> (type: Type_Index, init: Operand, ok: bool) {
 	pg := ch.pg
-	location := check_location(ch, v.q)
 	base_type := check_type(ch, v.type)
-	type, unsized := check_array_suffix(ch, base_type, v.suffix)
-	init: Operand
-	refs_start := len(ch.refs)
+	unsized: bool
+	type, unsized = check_array_suffix(ch, base_type, v.suffix)
 
 	if type == T_NONE {
-		declare_invalid(ch, .Var, v.name.text)
-		return
+		return T_NONE, {}, false
 	}
 
 	if v.init != 0 {
 		init = check_expr(ch, v.init)
-	}
 
-	if v.init != 0 && init.mode == .Invalid {
-		declare_invalid(ch, .Var, v.name.text)
-		return
+		if init.mode == .Invalid {
+			return T_NONE, {}, false
+		}
 	}
 
 	if unsized {
 		if init.expr == 0 || pg.types[pg.exprs[init.expr].type].kind != .Array {
-			check_error(ch, v.name.file, v.name.line, "The array '%s' needs a size", v.name.text)
-			declare_invalid(ch, .Var, v.name.text)
-			return
+			check_error(ch, v.name.pos, "The array '%s' needs a size", v.name.text)
+			return T_NONE, {}, false
 		}
 
 		type = pg.exprs[init.expr].type
+	}
+
+	return type, init, true
+}
+
+check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
+	pg := ch.pg
+	location := check_location(ch, v.q)
+	refs_start := len(ch.refs)
+	type, init, ok := check_var_type_and_init(ch, v)
+
+	if !ok {
+		declare_invalid(ch, .Var, v.name.text)
+		return
 	}
 
 	declared := declare_global(ch, v.q, location, type, v.name, init)
@@ -782,15 +713,14 @@ declare_global :: proc(
 	init := init_operand.expr
 
 	if type == T_VOID {
-		check_error(ch, name.file, name.line, "'%s' cannot be void", name.text)
+		check_error(ch, name.pos, "'%s' cannot be void", name.text)
 		return 0
 	}
 
 	if known_names[name.known].builtin != .None {
 		check_error(
 			ch,
-			name.file,
-			name.line,
+			name.pos,
 			"'%s' is a built-in function, so it cannot be the name of a global variable",
 			name.text,
 		)
@@ -809,8 +739,7 @@ declare_global :: proc(
 		name = name.text,
 		type = type,
 		stages = { ch.stage },
-		file = name.file,
-		line = name.line,
+		pos = name.pos,
 		location = location,
 		interpolation = q.interpolation,
 		init = init,
@@ -822,8 +751,7 @@ declare_global :: proc(
 	if is_sampler && (!q.is_uniform || type != T_SAMPLER_2D) {
 		check_error(
 			ch,
-			name.file,
-			name.line,
+			name.pos,
 			"A sampler2D can only be declared as 'uniform sampler2D %s;'",
 			name.text,
 		)
@@ -837,8 +765,7 @@ declare_global :: proc(
 		if !share_type(pg, type) {
 			check_error(
 				ch,
-				name.file,
-				name.line,
+				name.pos,
 				"The uniform '%s' uses a struct that has other fields in the other shader. A " +
 				"struct used by a uniform must have the same fields in both shaders",
 				name.text,
@@ -849,8 +776,7 @@ declare_global :: proc(
 		if init != 0 && init_operand.mode != .Constant {
 			check_error(
 				ch,
-				name.file,
-				name.line,
+				name.pos,
 				"The default value of the uniform '%s' must be constant",
 				name.text,
 			)
@@ -863,8 +789,7 @@ declare_global :: proc(
 			if !const_default_bytes(pg, v, make([]u8, size, pg.allocator)) {
 				check_error(
 					ch,
-					name.file,
-					name.line,
+					name.pos,
 					"The default value of '%s' is too complex. Only numbers, vectors, " +
 					"matrices and arrays of those are supported",
 					name.text,
@@ -877,8 +802,7 @@ declare_global :: proc(
 		   type_contains_bool(pg, type) {
 			check_error(
 				ch,
-				name.file,
-				name.line,
+				name.pos,
 				"The uniform '%s' has a bool inside a struct or array, which is not supported. " +
 				"Use an int instead",
 				name.text,
@@ -900,8 +824,7 @@ declare_global :: proc(
 			if ev.type != type {
 				check_error(
 					ch,
-					name.file,
-					name.line,
+					name.pos,
 					"The uniform '%s' has a different type in the other shader",
 					name.text,
 				)
@@ -916,8 +839,7 @@ declare_global :: proc(
 		if is_sampler && len(pg.textures) >= MAX_TEXTURES {
 			check_error(
 				ch,
-				name.file,
-				name.line,
+				name.pos,
 				"Too many textures, a shader can use at most %d",
 				MAX_TEXTURES,
 			)
@@ -938,17 +860,17 @@ declare_global :: proc(
 		ty := pg.types[type]
 
 		if ty.kind != .Scalar && ty.kind != .Vector {
-			check_error(ch, name.file, name.line, "'%s' must be a number or a vector", name.text)
+			check_error(ch, name.pos, "'%s' must be a number or a vector", name.text)
 			return 0
 		}
 
 		if ty.scalar == .Bool {
-			check_error(ch, name.file, name.line, "'%s' cannot be a bool", name.text)
+			check_error(ch, name.pos, "'%s' cannot be a bool", name.text)
 			return 0
 		}
 
 		if init != 0 {
-			check_error(ch, name.file, name.line, "'%s' cannot have an initial value", name.text)
+			check_error(ch, name.pos, "'%s' cannot have an initial value", name.text)
 			return 0
 		}
 
@@ -958,8 +880,7 @@ declare_global :: proc(
 			if ty.scalar != .Float {
 				check_error(
 					ch,
-					name.file,
-					name.line,
+					name.pos,
 					"The vertex input '%s' must be a float or a float vector",
 					name.text,
 				)
@@ -977,18 +898,12 @@ declare_global :: proc(
 
 		if ch.stage == .Fragment && q.is_out {
 			if type != T_VEC4 {
-				check_error(
-					ch,
-					name.file,
-					name.line,
-					"The fragment output '%s' must be a vec4",
-					name.text,
-				)
+				check_error(ch, name.pos, "The fragment output '%s' must be a vec4", name.text)
 				return 0
 			}
 
 			if pg.frag_output != 0 {
-				check_error(ch, name.file, name.line, "Only one fragment output is supported")
+				check_error(ch, name.pos, "Only one fragment output is supported")
 				return 0
 			}
 
@@ -1020,8 +935,7 @@ declare_global :: proc(
 			if vv.type != type {
 				check_error(
 					ch,
-					name.file,
-					name.line,
+					name.pos,
 					"'%s' is a '%s' here but a '%s' in the vertex shader",
 					name.text,
 					type_name(pg, type),
@@ -1033,8 +947,7 @@ declare_global :: proc(
 			if vv.interpolation != v.interpolation {
 				check_error(
 					ch,
-					name.file,
-					name.line,
+					name.pos,
 					"'%s' has a different interpolation in the vertex shader",
 					name.text,
 				)
@@ -1047,8 +960,7 @@ declare_global :: proc(
 
 		check_error(
 			ch,
-			name.file,
-			name.line,
+			name.pos,
 			"The fragment input '%s' has no matching 'out' in the vertex shader",
 			name.text,
 		)
@@ -1058,8 +970,7 @@ declare_global :: proc(
 	if init != 0 && init_operand.mode != .Constant {
 		check_error(
 			ch,
-			name.file,
-			name.line,
+			name.pos,
 			"The initial value of '%s' must be constant. Assign it inside main instead",
 			name.text,
 		)
@@ -1068,7 +979,7 @@ declare_global :: proc(
 
 	if q.is_const {
 		if init == 0 {
-			check_error(ch, name.file, name.line, "The constant '%s' needs a value", name.text)
+			check_error(ch, name.pos, "The constant '%s' needs a value", name.text)
 			return 0
 		}
 
@@ -1090,20 +1001,13 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 	name := f.name
 	signature_ok := return_type != T_NONE
 
-	if is_reserved_name(name.text) {
-		check_error(
-			ch,
-			name.file,
-			name.line,
-			"'%s' cannot be used as a name, GLSL reserves it",
-			name.text,
-		)
+	if !name_is_allowed(ch, name) {
 		declare_invalid(ch, .Func, name.text)
 		return
 	}
 
 	if declared_in_current_scope(ch, name.text, .Func) {
-		check_error(ch, name.file, name.line, "'%s' is already declared", name.text)
+		check_error(ch, name.pos, "'%s' is already declared", name.text)
 		return
 	}
 
@@ -1125,8 +1029,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		if unsized || param_type == T_VOID {
 			check_error(
 				ch,
-				param_name.file,
-				param_name.line,
+				param_name.pos,
 				"The parameter '%s' has a type that cannot be used here",
 				param_name.text,
 			)
@@ -1140,8 +1043,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 			kind = .Param,
 			stages = { ch.stage },
 			is_const = pq.is_const,
-			file = param_name.file,
-			line = param_name.line,
+			pos = param_name.pos,
 			location = -1,
 		}
 
@@ -1152,12 +1054,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		}
 
 		if param_type == T_SAMPLER_2D && v.param_qualifier != .In {
-			check_error(
-				ch,
-				param_name.file,
-				param_name.line,
-				"A sampler2D parameter cannot be 'out' or 'inout'",
-			)
+			check_error(ch, param_name.pos, "A sampler2D parameter cannot be 'out' or 'inout'")
 			signature_ok = false
 			continue
 		}
@@ -1213,13 +1110,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		}
 
 		if (existing.has_body && f.has_body) || existing.return_type != return_type {
-			check_error(
-				ch,
-				name.file,
-				name.line,
-				"The function '%s' is already declared",
-				name.text,
-			)
+			check_error(ch, name.pos, "The function '%s' is already declared", name.text)
 			pop_scope(ch)
 			return
 		}
@@ -1234,8 +1125,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		if !same {
 			check_error(
 				ch,
-				name.file,
-				name.line,
+				name.pos,
 				"The function '%s' is already declared with other 'out' or 'inout' parameters",
 				name.text,
 			)
@@ -1256,19 +1146,20 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		append(&pg.funcs, Func {
 			name = name.text,
 			return_type = return_type,
-			file = name.file,
-			line = name.line,
+			pos = name.pos,
 		})
 
 		func_idx = Func_Index(len(pg.funcs) - 1)
-		declare_global_symbol(ch, Symbol { kind = .Func, name = name.text, index = i32(func_idx) })
+		symbol := Symbol { kind = .Func, name = name.text, index = i32(func_idx) }
+		inject_at(&ch.symbols, ch.scope_marks[0], symbol)
+		ch.scope_marks[0] += 1
 	}
 
 	pg.funcs[func_idx].params = params[:]
 
 	if name.text == "main" {
 		if return_type != T_VOID || len(params) != 0 {
-			check_error(ch, name.file, name.line, "'main' must be declared as 'void main()'")
+			check_error(ch, name.pos, "'main' must be declared as 'void main()'")
 		} else {
 			pg.main_funcs[ch.stage] = func_idx
 		}
@@ -1291,17 +1182,25 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 	ch.cur_func = 0
 
 	if return_type != T_VOID && !ch.found_return {
-		check_error(
-			ch,
-			name.file,
-			name.line,
-			"The function '%s' never returns a value",
-			name.text,
-		)
+		check_error(ch, name.pos, "The function '%s' never returns a value", name.text)
 	}
 	pg.funcs[func_idx].body = body
 	pop_scope(ch)
 	append(&pg.decls, Decl { kind = .Func, index = i32(func_idx) })
+}
+
+stmt_append :: proc(pg: ^Program, first: ^Stmt_Index, last: ^Stmt_Index, s: Stmt_Index) {
+	if s == 0 {
+		return
+	}
+
+	if first^ == 0 {
+		first^ = s
+	} else {
+		pg.stmts[last^].next = s
+	}
+
+	last^ = s
 }
 
 check_stmt_list :: proc(ch: ^Checker, first: Ast_Stmt_Index) -> Stmt_Index {
@@ -1314,19 +1213,7 @@ check_stmt_list :: proc(ch: ^Checker, first: Ast_Stmt_Index) -> Stmt_Index {
 			break
 		}
 
-		checked := check_stmt(ch, s)
-
-		if checked == 0 {
-			continue
-		}
-
-		if last == 0 {
-			result = checked
-		} else {
-			pg.stmts[last].next = checked
-		}
-
-		last = checked
+		stmt_append(pg, &result, &last, check_stmt(ch, s))
 	}
 
 	return result
@@ -1340,7 +1227,7 @@ check_block :: proc(ch: ^Checker, s: Ast_Stmt_Index, new_scope: bool) -> Stmt_In
 		push_scope(ch)
 	}
 
-	block := new_stmt(pg, Stmt { kind = .Block, file = st.tok.file, line = st.tok.line })
+	block := new_stmt(pg, Stmt { kind = .Block, pos = st.tok.pos })
 	first := check_stmt_list(ch, st.first)
 	pg.stmts[block].first = first
 
@@ -1355,45 +1242,17 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 	pg := ch.pg
 	av := ch.ast.vars[s.index]
 	name := av.name
-	base_type := check_type(ch, av.type)
-	type, unsized := check_array_suffix(ch, base_type, av.suffix)
-	init: Expr_Index
-	init_mode: Operand_Mode
+	type, init_operand, ok := check_var_type_and_init(ch, av)
 
-	if type == T_NONE {
+	if !ok {
 		declare_invalid(ch, .Var, name.text)
 		return 0
 	}
 
-	if av.init != 0 {
-		init_operand := check_expr(ch, av.init)
-		init = init_operand.expr
-		init_mode = init_operand.mode
-	}
-
-	if av.init != 0 && init == 0 {
-		declare_invalid(ch, .Var, name.text)
-		return 0
-	}
-
-	if unsized {
-		if init == 0 || pg.types[pg.exprs[init].type].kind != .Array {
-			check_error(ch, name.file, name.line, "The array '%s' needs a size", name.text)
-			declare_invalid(ch, .Var, name.text)
-			return 0
-		}
-
-		type = pg.exprs[init].type
-	}
+	init := init_operand.expr
 
 	if type == T_VOID || type_contains_sampler(pg, type) {
-		check_error(
-			ch,
-			name.file,
-			name.line,
-			"'%s' has a type that cannot be used for a variable",
-			name.text,
-		)
+		check_error(ch, name.pos, "'%s' has a type that cannot be used for a variable", name.text)
 		declare_invalid(ch, .Var, name.text)
 		return 0
 	}
@@ -1413,24 +1272,22 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 		kind = .Local,
 		stages = { ch.stage },
 		is_const = av.q.is_const,
-		file = name.file,
-		line = name.line,
+		pos = name.pos,
 		location = -1,
 		init = init,
 	}
 
 	if av.q.is_const {
 		if init == 0 {
-			check_error(ch, name.file, name.line, "The constant '%s' needs a value", name.text)
+			check_error(ch, name.pos, "The constant '%s' needs a value", name.text)
 			declare_invalid(ch, .Var, name.text)
 			return 0
 		}
 
-		if init_mode != .Constant {
+		if init_operand.mode != .Constant {
 			check_error(
 				ch,
-				name.file,
-				name.line,
+				name.pos,
 				"The value of the constant '%s' is not constant. Remove 'const' or use only " +
 				"constants in the value",
 				name.text,
@@ -1449,7 +1306,7 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 
 	return new_stmt(
 		pg,
-		Stmt { kind = .Decl, var = idx, expr = init, file = name.file, line = name.line },
+		Stmt { kind = .Decl, var = idx, expr = init, pos = name.pos },
 	)
 }
 
@@ -1465,8 +1322,7 @@ check_condition :: proc(ch: ^Checker, e: Ast_Expr_Index, what: string) -> Expr_I
 	if pg.exprs[cond].type != T_BOOL {
 		check_error(
 			ch,
-			tok.file,
-			tok.line,
+			tok.pos,
 			"The condition of %s must be a bool but its type is '%s'",
 			what,
 			type_name(pg, pg.exprs[cond].type),
@@ -1503,7 +1359,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 
 	case .Expr:
 		e := check_expr(ch, st.expr).expr
-		return new_stmt(pg, Stmt { kind = .Expr, expr = e, file = tok.file, line = tok.line })
+		return new_stmt(pg, Stmt { kind = .Expr, expr = e, pos = tok.pos })
 
 	case .If:
 		cond := check_condition(ch, st.expr, "'if'")
@@ -1525,8 +1381,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 				expr = cond,
 				body = body,
 				else_body = else_body,
-				file = tok.file,
-				line = tok.line,
+				pos = tok.pos,
 			},
 		)
 
@@ -1557,8 +1412,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 				expr = cond,
 				post = post,
 				body = body,
-				file = tok.file,
-				line = tok.line,
+				pos = tok.pos,
 			},
 		)
 
@@ -1571,7 +1425,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 		pop_scope(ch)
 		return new_stmt(
 			pg,
-			Stmt { kind = .While, expr = cond, body = body, file = tok.file, line = tok.line },
+			Stmt { kind = .While, expr = cond, body = body, pos = tok.pos },
 		)
 
 	case .Do_While:
@@ -1583,7 +1437,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 		cond := check_condition(ch, st.expr, "'while'")
 		return new_stmt(
 			pg,
-			Stmt { kind = .Do_While, expr = cond, body = body, file = tok.file, line = tok.line },
+			Stmt { kind = .Do_While, expr = cond, body = body, pos = tok.pos },
 		)
 
 	case .Return:
@@ -1599,27 +1453,21 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 			}
 
 			if return_type == T_VOID {
-				check_error(ch, tok.file, tok.line, "This function returns nothing")
+				check_error(ch, tok.pos, "This function returns nothing")
 				return 0
 			}
 
 			value = convert_to(ch, value, return_type, "returned value")
 		} else if return_type != T_VOID {
-			check_error(
-				ch,
-				tok.file,
-				tok.line,
-				"This function must return a '%s'",
-				type_name(pg, return_type),
-			)
+			check_error(ch, tok.pos, "This function must return a '%s'", type_name(pg, return_type))
 			return 0
 		}
 
-		return new_stmt(pg, Stmt { kind = .Return, expr = value, file = tok.file, line = tok.line })
+		return new_stmt(pg, Stmt { kind = .Return, expr = value, pos = tok.pos })
 
 	case .Break, .Continue:
 		if ch.loop_depth == 0 && (st.kind == .Continue || ch.switch_depth == 0) {
-			check_error(ch, tok.file, tok.line, "'%s' can only be used inside a loop", tok.text)
+			check_error(ch, tok.pos, "'%s' can only be used inside a loop", tok.text)
 			return 0
 		}
 
@@ -1627,14 +1475,13 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 			pg,
 			Stmt {
 				kind = st.kind == .Break ? .Break : .Continue,
-				file = tok.file,
-				line = tok.line,
+				pos = tok.pos,
 			},
 		)
 
 	case .Discard:
-		record_ref(ch, { .Fragment_Only, 0 }, tok.file, tok.line)
-		return new_stmt(pg, Stmt { kind = .Discard, file = tok.file, line = tok.line })
+		record_ref(ch, { .Fragment_Only, 0 }, tok.pos)
+		return new_stmt(pg, Stmt { kind = .Discard, pos = tok.pos })
 
 	case .Switch:
 		return check_switch(ch, st)
@@ -1654,13 +1501,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 	selector_ok := selector != 0
 
 	if selector_ok && selector_type != T_INT && selector_type != T_UINT {
-		check_error(
-			ch,
-			tok.file,
-			tok.line,
-			"A switch needs an int but got '%s'",
-			type_name(pg, selector_type),
-		)
+		check_error(ch, tok.pos, "A switch needs an int but got '%s'", type_name(pg, selector_type))
 		selector_ok = false
 	}
 
@@ -1685,8 +1526,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 			   !can_convert(pg, pg.exprs[value].type, selector_type) {
 				check_error(
 					ch,
-					label.tok.file,
-					label.tok.line,
+					label.tok.pos,
 					"A case needs a constant of the same type as the switch",
 				)
 				continue
@@ -1694,7 +1534,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 
 			for v in values {
 				if u32(v) == u32(pg.exprs[value].ival) {
-					check_error(ch, label.tok.file, label.tok.line, "The case %d appears twice", v)
+					check_error(ch, label.tok.pos, "The case %d appears twice", v)
 				}
 			}
 
@@ -1704,27 +1544,16 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 				Stmt {
 					kind = .Case,
 					expr = make_cast(pg, value, selector_type),
-					file = label.tok.file,
-					line = label.tok.line,
+					pos = label.tok.pos,
 				},
 			)
 		} else if label.kind == .Default {
-			s = new_stmt(pg, Stmt { kind = .Default, file = label.tok.file, line = label.tok.line })
+			s = new_stmt(pg, Stmt { kind = .Default, pos = label.tok.pos })
 		} else {
 			s = check_stmt(ch, c)
 		}
 
-		if s == 0 {
-			continue
-		}
-
-		if first == 0 {
-			first = s
-		} else {
-			pg.stmts[last].next = s
-		}
-
-		last = s
+		stmt_append(pg, &first, &last, s)
 	}
 
 	ch.switch_depth -= 1
@@ -1736,7 +1565,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 
 	return new_stmt(
 		pg,
-		Stmt { kind = .Switch, expr = selector, first = first, file = tok.file, line = tok.line },
+		Stmt { kind = .Switch, expr = selector, first = first, pos = tok.pos },
 	)
 }
 
@@ -1746,10 +1575,10 @@ check_reachable_refs :: proc(ch: ^Checker, range: Ref_Range, stage: Shader_Stage
 		case .None:
 
 		case .Func:
-			check_reachable_func(ch, Func_Index(r.to.index), stage, r.file, r.line)
+			check_reachable_func(ch, Func_Index(r.to.index), stage, r.pos)
 
 		case .Var:
-			check_reachable_var(ch, Var_Index(r.to.index), stage, r.file, r.line)
+			check_reachable_var(ch, Var_Index(r.to.index), stage, r.pos)
 
 		case .Fragment_Only:
 			if stage != .Vertex {
@@ -1766,8 +1595,7 @@ check_reachable_refs :: proc(ch: ^Checker, range: Ref_Range, stage: Shader_Stage
 
 			check_error(
 				ch,
-				r.file,
-				r.line,
+				r.pos,
 				"'%s' only works in the fragment shader, but '%s' is used by the vertex shader",
 				what,
 				user,
@@ -1780,8 +1608,7 @@ check_reachable_var :: proc(
 	ch: ^Checker,
 	vi: Var_Index,
 	stage: Shader_Stage,
-	file: u16,
-	line: i32,
+	pos: Pos,
 ) {
 	v := ch.pg.vars[vi]
 
@@ -1791,7 +1618,7 @@ check_reachable_var :: proc(
 		               v.builtin == .Instance_ID
 
 		if vertex_only != (stage == .Vertex) {
-			check_error(ch, file, line, "'%s' cannot be used in this shader", v.name)
+			check_error(ch, pos, "'%s' cannot be used in this shader", v.name)
 		}
 
 		return
@@ -1809,20 +1636,13 @@ check_reachable_func :: proc(
 	ch: ^Checker,
 	fi: Func_Index,
 	stage: Shader_Stage,
-	file: u16,
-	line: i32,
+	pos: Pos,
 ) {
 	pg := ch.pg
 	f := pg.funcs[fi]
 
 	if stage in ch.visiting_funcs[fi] {
-		check_error(
-			ch,
-			file,
-			line,
-			"'%s' ends up calling itself, recursion is not allowed",
-			f.name,
-		)
+		check_error(ch, pos, "'%s' ends up calling itself, recursion is not allowed", f.name)
 		return
 	}
 
@@ -1831,7 +1651,7 @@ check_reachable_func :: proc(
 	}
 
 	if !f.has_body {
-		check_error(ch, file, line, "The function '%s' is declared but has no body", f.name)
+		check_error(ch, pos, "The function '%s' is declared but has no body", f.name)
 		return
 	}
 
@@ -1853,22 +1673,20 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 		if pg.main_funcs[stage] == 0 {
 			check_error(
 				ch,
-				stage == .Vertex ? vertex_root_file : fragment_root_file,
-				1,
+				{ stage == .Vertex ? vertex_root_file : fragment_root_file, 1 },
 				"The %s shader has no 'void main()'",
 				stage == .Vertex ? "vertex" : "fragment",
 			)
 			continue
 		}
 
-		check_reachable_func(ch, pg.main_funcs[stage], stage, 0, 0)
+		check_reachable_func(ch, pg.main_funcs[stage], stage, {})
 	}
 
 	if pg.frag_output == 0 {
 		check_error(
 			ch,
-			fragment_root_file,
-			1,
+			{ fragment_root_file, 1 },
 			"The fragment shader has no output. Declare one such as 'out vec4 final_color;'",
 		)
 	}
@@ -1884,8 +1702,7 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 			if v.name == uniform.name {
 				check_error(
 					ch,
-					v.file,
-					v.line,
+					v.pos,
 					"'%s' is also the name of a uniform. Uniforms are shared by the vertex " +
 					"and fragment shader, rename one of them",
 					v.name,
@@ -1898,8 +1715,7 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 			if t.kind == .Struct && t.local_name == "" && t.name == uniform.name {
 				check_error(
 					ch,
-					uniform.file,
-					uniform.line,
+					uniform.pos,
 					"'%s' is also the name of a struct. Uniforms are shared by the vertex " +
 					"and fragment shader, rename one of them",
 					uniform.name,
@@ -1912,8 +1728,7 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 			if f.name == uniform.name {
 				check_error(
 					ch,
-					f.file,
-					f.line,
+					f.pos,
 					"'%s' is also the name of a uniform. Uniforms are shared by the vertex " +
 					"and fragment shader, rename one of them",
 					f.name,
@@ -1927,15 +1742,14 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 
 	for u in pg.uniforms {
 		size, align := type_std140_layout(pg, pg.vars[u].type)
-		offset = (offset + align - 1) / align * align
+		offset = align_up(offset, align)
 		pg.vars[u].offset = i32(offset)
 		offset += size
 
 		if offset > MAX_CONSTANTS_SIZE {
 			check_error(
 				ch,
-				pg.vars[u].file,
-				pg.vars[u].line,
+				pg.vars[u].pos,
 				"The uniforms are too big. All uniforms together can use at most %d bytes",
 				MAX_CONSTANTS_SIZE,
 			)
@@ -1944,12 +1758,12 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 	}
 
 	if pg.uses_frag_coord_flip {
-		offset = (offset + 7) / 8 * 8
+		offset = align_up(offset, 8)
 		pg.frag_coord_flip_offset = offset
 		offset += 8
 	}
 
-	pg.constants_size = (offset + 15) / 16 * 16
+	pg.constants_size = align_up(offset, 16)
 	used_locations: bit_set[0..<32]
 
 	for i in pg.inputs {
@@ -1960,13 +1774,7 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 		}
 
 		if v.location >= 32 || int(v.location) in used_locations {
-			check_error(
-				ch,
-				v.file,
-				v.line,
-				"The location of '%s' is already used or too large",
-				v.name,
-			)
+			check_error(ch, v.pos, "The location of '%s' is already used or too large", v.name)
 			continue
 		}
 
@@ -1978,18 +1786,12 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 		semantic_name, semantic_index := dxbc_input_semantic(v.name)
 
 		if len(v.name) - len(semantic_name) > 9 {
-			check_error(
-				ch,
-				v.file,
-				v.line,
-				"The name of the input '%s' ends in too many digits",
-				v.name,
-			)
+			check_error(ch, v.pos, "The name of the input '%s' ends in too many digits", v.name)
 			continue
 		}
 
 		if len(semantic_name) >= 3 && strings.equal_fold(semantic_name[:3], "sv_") {
-			check_error(ch, v.file, v.line, "Input names can't start with 'SV_'")
+			check_error(ch, v.pos, "Input names can't start with 'SV_'")
 			continue
 		}
 
@@ -2006,8 +1808,7 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 
 			check_error(
 				ch,
-				v.file,
-				v.line,
+				v.pos,
 				"The input '%s' is too similar to the input '%s'. Input names must differ by " +
 				"more than letter case, and a name without a trailing number counts as " +
 				"ending in 0",
@@ -2030,7 +1831,7 @@ check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_f
 		}
 
 		if next_location >= 32 {
-			check_error(ch, pg.vars[i].file, pg.vars[i].line, "Too many vertex inputs")
+			check_error(ch, pg.vars[i].pos, "Too many vertex inputs")
 			break
 		}
 

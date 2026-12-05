@@ -97,10 +97,6 @@ type_vec :: proc(scalar: Scalar, size: int) -> Type_Index {
 	return Type_Index(int(T_BVEC2) + (int(scalar) - 1) * 3 + size - 2)
 }
 
-type_mat :: proc(size: int) -> Type_Index {
-	return Type_Index(int(T_MAT2) + size - 2)
-}
-
 type_array :: proc(pg: ^Program, elem: Type_Index, length: int) -> Type_Index {
 	for i in int(T_FIRST_USER)..<len(pg.types) {
 		t := pg.types[i]
@@ -213,10 +209,14 @@ type_register_count :: proc(pg: ^Program, t: Type_Index) -> int {
 	return 0
 }
 
+align_up :: proc(n: int, align: int) -> int {
+	return (n + align - 1) / align * align
+}
+
 type_array_stride :: proc(pg: ^Program, array: Type_Index) -> int {
 	elem_size, elem_align := type_std140_layout(pg, pg.types[array].elem)
 	elem_align = max(elem_align, 16)
-	return (elem_size + elem_align - 1) / elem_align * elem_align
+	return align_up(elem_size, elem_align)
 }
 
 type_std140_layout :: proc(pg: ^Program, t: Type_Index) -> (size: int, align: int) {
@@ -245,12 +245,12 @@ type_std140_layout :: proc(pg: ^Program, t: Type_Index) -> (size: int, align: in
 
 		for f in ty.fields {
 			field_size, field_align := type_std140_layout(pg, f.type)
-			offset = (offset + field_align - 1) / field_align * field_align
+			offset = align_up(offset, field_align)
 			offset = min(offset + field_size, TYPE_SIZE_LIMIT)
 			struct_align = max(struct_align, field_align)
 		}
 
-		return (offset + struct_align - 1) / struct_align * struct_align, struct_align
+		return align_up(offset, struct_align), struct_align
 
 	case .None, .Void, .Sampler_2D:
 	}

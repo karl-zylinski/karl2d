@@ -5,6 +5,12 @@ package karl2d_shader_compiler
 import "base:runtime"
 import "core:fmt"
 
+// Packed so that `Token` stays small, which gives some performance benefit.
+Pos :: struct #packed {
+	file: u16,
+	line: i32,
+}
+
 Source_File :: struct {
 	name: string,
 	source: []u8,
@@ -40,8 +46,7 @@ Expr :: struct {
 	swizzle_count: u8,
 	swizzle: [4]u8,
 	builtin: Builtin,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 	type: Type_Index,
 	a: Expr_Index,
 	b: Expr_Index,
@@ -78,8 +83,7 @@ Stmt_Kind :: enum u8 {
 
 Stmt :: struct {
 	kind: Stmt_Kind,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 	next: Stmt_Index,
 	first: Stmt_Index,
 	expr: Expr_Index,
@@ -134,8 +138,7 @@ Var :: struct {
 	builtin: Builtin_Var,
 	used: bit_set[Shader_Stage],
 	used_init: bit_set[Shader_Stage],
-	file: u16,
-	line: i32,
+	using pos: Pos,
 	location: i32,
 	offset: i32,
 	init: Expr_Index,
@@ -148,8 +151,7 @@ Func :: struct {
 	body: Stmt_Index,
 	has_body: bool,
 	used: bit_set[Shader_Stage],
-	file: u16,
-	line: i32,
+	using pos: Pos,
 }
 
 Decl_Kind :: enum u8 {
@@ -195,8 +197,7 @@ MAX_ERRORS :: 36
 add_error :: proc(
 	errors: ^[dynamic]Compile_Error,
 	files: []Source_File,
-	file: u16,
-	line: i32,
+	pos: Pos,
 	format: string,
 	args: ..any,
 ) {
@@ -206,8 +207,8 @@ add_error :: proc(
 
 	append(errors, Compile_Error {
 		message = fmt.aprintf(format, ..args, allocator = errors.allocator),
-		file = fmt.aprint(files[file].name, allocator = errors.allocator),
-		line = int(line),
+		file = fmt.aprint(files[pos.file].name, allocator = errors.allocator),
+		line = int(pos.line),
 	})
 }
 

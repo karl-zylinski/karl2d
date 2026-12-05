@@ -11,8 +11,7 @@ FRAG_COORD_FLIP_NAME :: "karl2d_frag_coord_flip"
 Glsl_Emitter :: struct {
 	pg: ^Program,
 	b: strings.Builder,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 	synced_line: i32,
 	indent: int,
 	frag_coord_prologue: bool,
@@ -27,30 +26,35 @@ glsl_nl :: proc(g: ^Glsl_Emitter) {
 	g.line += 1
 }
 
+glsl_line :: proc(g: ^Glsl_Emitter, s: string) {
+	glsl_w(g, s)
+	glsl_nl(g)
+}
+
 glsl_indent :: proc(g: ^Glsl_Emitter) {
 	for _ in 0..<g.indent {
 		strings.write_byte(&g.b, '\t')
 	}
 }
 
-glsl_sync_line :: proc(g: ^Glsl_Emitter, file: u16, line: i32) {
-	if line <= 0 {
+glsl_sync_line :: proc(g: ^Glsl_Emitter, pos: Pos) {
+	if pos.line <= 0 {
 		return
 	}
 
-	if file == g.file && line == g.line {
-		g.synced_line = line
+	if pos.file == g.file && pos.line == g.line {
+		g.synced_line = pos.line
 		return
 	}
 
-	if file == g.file && line == g.synced_line {
+	if pos.file == g.file && pos.line == g.synced_line {
 		return
 	}
 
-	g.synced_line = line
+	g.synced_line = pos.line
 
-	if file == g.file && line > g.line && line - g.line <= 2 {
-		for g.line < line {
+	if pos.file == g.file && pos.line > g.line && pos.line - g.line <= 2 {
+		for g.line < pos.line {
 			glsl_nl(g)
 		}
 
@@ -58,12 +62,12 @@ glsl_sync_line :: proc(g: ^Glsl_Emitter, file: u16, line: i32) {
 	}
 
 	glsl_w(g, "#line ")
-	strings.write_int(&g.b, int(line))
+	strings.write_int(&g.b, int(pos.line))
 	glsl_w(g, " ")
-	strings.write_int(&g.b, int(file))
+	strings.write_int(&g.b, int(pos.file))
 	strings.write_byte(&g.b, '\n')
-	g.file = file
-	g.line = line
+	g.file = pos.file
+	g.line = pos.line
 }
 
 glsl_type :: proc(g: ^Glsl_Emitter, t: Type_Index) {
@@ -98,6 +102,24 @@ glsl_declarator :: proc(g: ^Glsl_Emitter, t: Type_Index, name: string) {
 	}
 
 	glsl_array_suffix(g, t)
+}
+
+glsl_declaration_line :: proc(g: ^Glsl_Emitter, prefix: string, t: Type_Index, name: string) {
+	glsl_w(g, prefix)
+	glsl_declarator(g, t, name)
+	glsl_line(g, ";")
+}
+
+glsl_int_mod :: proc(g: ^Glsl_Emitter, a: Expr_Index, b: Expr_Index) {
+	glsl_w(g, "(")
+	glsl_expr(g, a, false)
+	glsl_w(g, " - (")
+	glsl_expr(g, a, false)
+	glsl_w(g, " / ")
+	glsl_expr(g, b, false)
+	glsl_w(g, ") * ")
+	glsl_expr(g, b, false)
+	glsl_w(g, ")")
 }
 
 glsl_float :: proc(g: ^Glsl_Emitter, value: f64) {
@@ -230,15 +252,7 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 		   pg.types[ex.type].scalar == .Int &&
 		   expr_is_pure(pg, ex.a) &&
 		   expr_is_pure(pg, ex.b) {
-			glsl_w(g, "(")
-			glsl_expr(g, ex.a, false)
-			glsl_w(g, " - (")
-			glsl_expr(g, ex.a, false)
-			glsl_w(g, " / ")
-			glsl_expr(g, ex.b, false)
-			glsl_w(g, ") * ")
-			glsl_expr(g, ex.b, false)
-			glsl_w(g, ")")
+			glsl_int_mod(g, ex.a, ex.b)
 			break
 		}
 
@@ -279,15 +293,8 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 		   expr_is_pure(pg, ex.a) &&
 		   expr_is_pure(pg, ex.b) {
 			glsl_expr(g, ex.a, false)
-			glsl_w(g, " = (")
-			glsl_expr(g, ex.a, false)
-			glsl_w(g, " - (")
-			glsl_expr(g, ex.a, false)
-			glsl_w(g, " / ")
-			glsl_expr(g, ex.b, false)
-			glsl_w(g, ") * ")
-			glsl_expr(g, ex.b, false)
-			glsl_w(g, ")")
+			glsl_w(g, " = ")
+			glsl_int_mod(g, ex.a, ex.b)
 
 			if !top {
 				glsl_w(g, ")")
@@ -377,8 +384,7 @@ glsl_decl_body :: proc(g: ^Glsl_Emitter, v: Var, init: Expr_Index) {
 }
 
 glsl_body :: proc(g: ^Glsl_Emitter, s: Stmt_Index) {
-	glsl_w(g, " {")
-	glsl_nl(g)
+	glsl_line(g, " {")
 	g.indent += 1
 
 	if g.frag_coord_prologue {
@@ -417,15 +423,14 @@ glsl_stmts :: proc(g: ^Glsl_Emitter, first: Stmt_Index) {
 			continue
 		}
 
-		glsl_sync_line(g, st.file, st.line)
+		glsl_sync_line(g, st.pos)
 		glsl_indent(g)
 
 		switch st.kind {
 		case .None:
 
 		case .Block:
-			glsl_w(g, "{")
-			glsl_nl(g)
+			glsl_line(g, "{")
 			g.indent += 1
 			glsl_stmts(g, st.first)
 			g.indent -= 1
@@ -527,8 +532,7 @@ glsl_stmts :: proc(g: ^Glsl_Emitter, first: Stmt_Index) {
 		case .Switch:
 			glsl_w(g, "switch (")
 			glsl_expr(g, st.expr, true)
-			glsl_w(g, ") {")
-			glsl_nl(g)
+			glsl_line(g, ") {")
 			g.indent += 1
 			glsl_stmts(g, st.first)
 			g.indent -= 1
@@ -549,23 +553,35 @@ glsl_stmts :: proc(g: ^Glsl_Emitter, first: Stmt_Index) {
 	}
 }
 
+GLSL_FUNCTION_NAMES :: []string {
+	"radians", "degrees", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh",
+	"tanh", "asinh", "acosh", "atanh", "pow", "exp", "log", "exp2", "log2", "sqrt",
+	"inversesqrt", "abs", "sign", "floor", "trunc", "round", "roundEven", "ceil", "fract",
+	"mod", "modf", "min", "max", "clamp", "mix", "step", "smoothstep", "isnan", "isinf",
+	"floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat",
+	"packSnorm2x16", "unpackSnorm2x16", "packUnorm2x16", "unpackUnorm2x16",
+	"packHalf2x16", "unpackHalf2x16", "length", "distance", "dot", "cross", "normalize",
+	"faceforward", "reflect", "refract", "matrixCompMult", "outerProduct", "transpose",
+	"determinant", "inverse", "lessThan", "lessThanEqual", "greaterThan",
+	"greaterThanEqual", "equal", "notEqual", "any", "all", "not", "textureSize",
+	"texture", "textureProj", "textureLod", "textureOffset", "texelFetch",
+	"texelFetchOffset", "textureProjOffset", "textureLodOffset", "textureProjLod",
+	"textureProjLodOffset", "textureGrad", "textureGradOffset", "textureProjGrad",
+	"textureProjGradOffset", "dFdx", "dFdy", "fwidth", "noise1", "noise2", "noise3",
+	"noise4", "EmitVertex", "EndPrimitive", "ftransform",
+}
+
+glsl_function_names: Name_Table
+
+@(init)
+init_glsl_function_names :: proc "contextless" () {
+	for name in GLSL_FUNCTION_NAMES {
+		name_table_add(&glsl_function_names, name)
+	}
+}
+
 glsl_func_name :: proc(g: ^Glsl_Emitter, name: string) {
-	switch name {
-	case "radians", "degrees", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh",
-	     "tanh", "asinh", "acosh", "atanh", "pow", "exp", "log", "exp2", "log2", "sqrt",
-	     "inversesqrt", "abs", "sign", "floor", "trunc", "round", "roundEven", "ceil", "fract",
-	     "mod", "modf", "min", "max", "clamp", "mix", "step", "smoothstep", "isnan", "isinf",
-	     "floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat",
-	     "packSnorm2x16", "unpackSnorm2x16", "packUnorm2x16", "unpackUnorm2x16",
-	     "packHalf2x16", "unpackHalf2x16", "length", "distance", "dot", "cross", "normalize",
-	     "faceforward", "reflect", "refract", "matrixCompMult", "outerProduct", "transpose",
-	     "determinant", "inverse", "lessThan", "lessThanEqual", "greaterThan",
-	     "greaterThanEqual", "equal", "notEqual", "any", "all", "not", "textureSize",
-	     "texture", "textureProj", "textureLod", "textureOffset", "texelFetch",
-	     "texelFetchOffset", "textureProjOffset", "textureLodOffset", "textureProjLod",
-	     "textureProjLodOffset", "textureGrad", "textureGradOffset", "textureProjGrad",
-	     "textureProjGradOffset", "dFdx", "dFdy", "fwidth", "noise1", "noise2", "noise3",
-	     "noise4", "EmitVertex", "EndPrimitive", "ftransform":
+	if name_table_has(&glsl_function_names, name) {
 		glsl_w(g, "karl2d_user_")
 	}
 
@@ -619,17 +635,12 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 	strings.builder_init(&g.b, 0, 4096, pg.allocator)
 
 	if es {
-		glsl_w(&g, "#version 300 es")
-		glsl_nl(&g)
-		glsl_w(&g, "precision highp float;")
-		glsl_nl(&g)
-		glsl_w(&g, "precision highp int;")
-		glsl_nl(&g)
-		glsl_w(&g, "precision highp sampler2D;")
-		glsl_nl(&g)
+		glsl_line(&g, "#version 300 es")
+		glsl_line(&g, "precision highp float;")
+		glsl_line(&g, "precision highp int;")
+		glsl_line(&g, "precision highp sampler2D;")
 	} else {
-		glsl_w(&g, "#version 330")
-		glsl_nl(&g)
+		glsl_line(&g, "#version 330")
 	}
 
 	for d in pg.decls {
@@ -645,32 +656,23 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 
 		glsl_w(&g, "struct ")
 		glsl_w(&g, ty.name)
-		glsl_w(&g, " {")
-		glsl_nl(&g)
+		glsl_line(&g, " {")
 
 		for f in ty.fields {
-			glsl_w(&g, "\t")
-			glsl_declarator(&g, f.type, f.name)
-			glsl_w(&g, ";")
-			glsl_nl(&g)
+			glsl_declaration_line(&g, "\t", f.type, f.name)
 		}
 
-		glsl_w(&g, "};")
-		glsl_nl(&g)
+		glsl_line(&g, "};")
 	}
 
 	if len(pg.uniforms) > 0 || pg.uses_frag_coord_flip {
 		glsl_w(&g, "layout(std140) uniform ")
 		glsl_w(&g, CONSTANTS_BLOCK_NAME)
-		glsl_w(&g, " {")
-		glsl_nl(&g)
+		glsl_line(&g, " {")
 
 		for u in pg.uniforms {
 			v := pg.vars[u]
-			glsl_w(&g, "\t")
-			glsl_declarator(&g, v.type, v.name)
-			glsl_w(&g, ";")
-			glsl_nl(&g)
+			glsl_declaration_line(&g, "\t", v.type, v.name)
 		}
 
 		if pg.uses_frag_coord_flip {
@@ -678,8 +680,7 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 			glsl_nl(&g)
 		}
 
-		glsl_w(&g, "};")
-		glsl_nl(&g)
+		glsl_line(&g, "};")
 	}
 
 	for t in pg.textures {
@@ -691,8 +692,7 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 
 		glsl_w(&g, "uniform sampler2D ")
 		glsl_w(&g, v.name)
-		glsl_w(&g, ";")
-		glsl_nl(&g)
+		glsl_line(&g, ";")
 	}
 
 	if stage == .Vertex {
@@ -700,19 +700,13 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 			v := pg.vars[i]
 			glsl_w(&g, "layout(location = ")
 			strings.write_int(&g.b, int(v.location))
-			glsl_w(&g, ") in ")
-			glsl_declarator(&g, v.type, v.name)
-			glsl_w(&g, ";")
-			glsl_nl(&g)
+			glsl_declaration_line(&g, ") in ", v.type, v.name)
 		}
 
 		for link in pg.stage_links {
 			v := pg.vars[link.vertex_var]
 			glsl_interpolation(&g, v)
-			glsl_w(&g, "out ")
-			glsl_declarator(&g, v.type, v.name)
-			glsl_w(&g, ";")
-			glsl_nl(&g)
+			glsl_declaration_line(&g, "out ", v.type, v.name)
 		}
 	} else {
 		for link in pg.stage_links {
@@ -722,21 +716,16 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 
 			v := pg.vars[link.fragment_var]
 			glsl_interpolation(&g, v)
-			glsl_w(&g, "in ")
-			glsl_declarator(&g, v.type, v.name)
-			glsl_w(&g, ";")
-			glsl_nl(&g)
+			glsl_declaration_line(&g, "in ", v.type, v.name)
 		}
 
 		out := pg.vars[pg.frag_output]
 		glsl_w(&g, "out vec4 ")
 		glsl_w(&g, out.name)
-		glsl_w(&g, ";")
-		glsl_nl(&g)
+		glsl_line(&g, ";")
 
 		if pg.uses_frag_coord_flip {
-			glsl_w(&g, "vec4 karl2d_frag_coord;")
-			glsl_nl(&g)
+			glsl_line(&g, "vec4 karl2d_frag_coord;")
 		}
 	}
 
@@ -752,8 +741,7 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 		}
 
 		glsl_signature(&g, f)
-		glsl_w(&g, ";")
-		glsl_nl(&g)
+		glsl_line(&g, ";")
 	}
 
 	for d in pg.decls {
@@ -767,10 +755,9 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 				continue
 			}
 
-			glsl_sync_line(&g, v.file, v.line)
+			glsl_sync_line(&g, v.pos)
 			glsl_decl_body(&g, v, v.init)
-			glsl_w(&g, ";")
-			glsl_nl(&g)
+			glsl_line(&g, ";")
 
 		case .Func:
 			f := pg.funcs[d.index]
@@ -779,7 +766,7 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 				continue
 			}
 
-			glsl_sync_line(&g, f.file, f.line)
+			glsl_sync_line(&g, f.pos)
 			g.frag_coord_prologue = pg.uses_frag_coord_flip && stage == .Fragment && Func_Index(
 				d.index,
 			) == pg.main_funcs[stage]

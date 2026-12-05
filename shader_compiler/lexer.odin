@@ -93,8 +93,7 @@ Token_Kind :: enum u8 {
 Token :: struct {
 	kind: Token_Kind,
 	known: u8,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 	text: string,
 }
 
@@ -151,13 +150,13 @@ lex :: proc(
 	return l.tokens[:], true
 }
 
-lex_error :: proc(l: ^Lexer, file: u16, line: i32, format: string, args: ..any) {
+lex_error :: proc(l: ^Lexer, pos: Pos, format: string, args: ..any) {
 	if l.failed {
 		return
 	}
 
 	l.failed = true
-	add_error(l.errors, l.files[:], file, line, format, ..args)
+	add_error(l.errors, l.files[:], pos, format, ..args)
 }
 
 find_macro :: proc(l: ^Lexer, name: string) -> int {
@@ -204,8 +203,7 @@ substitute_macro :: proc(
 	if len(arg_starts) != len(macro.params) {
 		lex_error(
 			l,
-			at.file,
-			at.line,
+			at.pos,
 			"The macro '%s' takes %d arguments but got %d",
 			macro.name,
 			len(macro.params),
@@ -275,7 +273,7 @@ expand_tokens :: proc(
 	depth: int,
 ) {
 	if depth > MAX_NESTING {
-		lex_error(l, at.file, at.line, "Macros are nested too deeply")
+		lex_error(l, at.pos, "Macros are nested too deeply")
 		return
 	}
 
@@ -366,41 +364,48 @@ Known_Name :: struct {
 	builtin_var: Builtin_Var,
 }
 
+Name_Table :: [256]string
+
+known_name_table: Name_Table
 known_names: [256]Known_Name
 
 name_hash_step :: proc "contextless" (hash: u32, ch: u8) -> u32 {
 	return (hash ~ u32(ch)) * 16777619
 }
 
-find_known_name :: proc "contextless" (name: string, hash: u32) -> u8 {
+name_hash :: proc "contextless" (name: string) -> u32 {
+	hash := u32(2166136261)
+
+	for i in 0..<len(name) {
+		hash = name_hash_step(hash, name[i])
+	}
+
+	return hash
+}
+
+name_table_slot :: proc "contextless" (table: ^Name_Table, name: string, hash: u32) -> u8 {
 	slot := hash % 255 + 1
 
-	for known_names[slot].name != "" {
-		if known_names[slot].name == name {
-			return u8(slot)
-		}
-
+	for table[slot] != "" && table[slot] != name {
 		slot = slot % 255 + 1
 	}
 
-	return 0
+	return u8(slot)
+}
+
+name_table_add :: proc "contextless" (table: ^Name_Table, name: string) {
+	table[name_table_slot(table, name, name_hash(name))] = name
+}
+
+name_table_has :: proc "contextless" (table: ^Name_Table, name: string) -> bool {
+	return table[name_table_slot(table, name, name_hash(name))] != ""
 }
 
 @(init)
 init_known_names :: proc "contextless" () {
 	add :: proc "contextless" (entry: Known_Name) {
-		hash := u32(2166136261)
-
-		for i in 0..<len(entry.name) {
-			hash = name_hash_step(hash, entry.name[i])
-		}
-
-		slot := hash % 255 + 1
-
-		for known_names[slot].name != "" {
-			slot = slot % 255 + 1
-		}
-
+		slot := name_table_slot(&known_name_table, entry.name, name_hash(entry.name))
+		known_name_table[slot] = entry.name
 		known_names[slot] = entry
 	}
 
@@ -468,6 +473,18 @@ init_known_names :: proc "contextless" () {
 }
 
 
+parse_int_text :: proc(text: string) -> (u64, bool) {
+	if len(text) > 2 && (text[1] == 'x' || text[1] == 'X') {
+		return strconv.parse_u64_of_base(text[2:], 16)
+	}
+
+	if len(text) > 1 && text[0] == '0' {
+		return strconv.parse_u64_of_base(text[1:], 8)
+	}
+
+	return strconv.parse_u64_of_base(text, 10)
+}
+
 is_ident_start :: proc(ch: u8) -> bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
 }
@@ -521,8 +538,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 				if call_start >= condition_start {
 					lex_error(
 						l,
-						file,
-						condition_line,
+						{ file, condition_line },
 						"The macro call '%s' in #if or #elif is missing a ')'",
 						l.tokens[call_start].text,
 					)
@@ -532,8 +548,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 				condition_true := eval_condition(
 					l,
 					l.tokens[condition_start:],
-					file,
-					condition_line,
+					{ file, condition_line },
 				)
 				resize(&l.tokens, condition_start)
 				condition_start = -1
@@ -662,7 +677,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 				name := string(src[name_start:i])
 
 				if name == "" {
-					lex_error(l, file, line, "Expected a name after #%s", directive)
+					lex_error(l, { file, line }, "Expected a name after #%s", directive)
 					return
 				}
 
@@ -709,8 +724,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 						if i == param_start {
 							lex_error(
 								l,
-								file,
-								line,
+								{ file, line },
 								"The parameters of the macro '%s' are not valid",
 								name,
 							)
@@ -723,8 +737,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 					if i >= n || src[i] != ')' {
 						lex_error(
 							l,
-							file,
-							line,
+							{ file, line },
 							"The parameters of the macro '%s' are missing a ')'",
 							name,
 						)
@@ -749,7 +762,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 
 			case "elif":
 				if open_conditions == 0 {
-					lex_error(l, file, line, "#elif without #if")
+					lex_error(l, { file, line }, "#elif without #if")
 					return
 				}
 
@@ -764,12 +777,12 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 					i += 1
 				}
 
-				lex_error(l, file, line, "#error%s", string(src[message_start:i]))
+				lex_error(l, { file, line }, "#error%s", string(src[message_start:i]))
 				return
 
 			case "else":
 				if open_conditions == 0 {
-					lex_error(l, file, line, "#else without #if")
+					lex_error(l, { file, line }, "#else without #if")
 					return
 				}
 
@@ -779,7 +792,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 
 			case "endif":
 				if open_conditions == 0 {
-					lex_error(l, file, line, "#endif without #if")
+					lex_error(l, { file, line }, "#endif without #if")
 					return
 				}
 
@@ -791,7 +804,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 				}
 
 				if i >= n || src[i] != '"' {
-					lex_error(l, file, line, "Expected a quoted path after #include")
+					lex_error(l, { file, line }, "Expected a quoted path after #include")
 					return
 				}
 
@@ -803,7 +816,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 				}
 
 				if i >= n || src[i] != '"' {
-					lex_error(l, file, line, "Unterminated #include path")
+					lex_error(l, { file, line }, "Unterminated #include path")
 					return
 				}
 
@@ -815,8 +828,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 			case "version":
 				lex_error(
 					l,
-					file,
-					line,
+					{ file, line },
 					"Remove the #version line. The compiler adds its own for each backend",
 				)
 				return
@@ -824,8 +836,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 			case "line":
 				lex_error(
 					l,
-					file,
-					line,
+					{ file, line },
 					"#%s is not supported. The directives are #include, #define, #undef, #if, " +
 					"#ifdef, #ifndef, #elif, #else, #endif and #error",
 					directive,
@@ -833,7 +844,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 				return
 
 			case:
-				lex_error(l, file, line, "Unknown directive #%s", directive)
+				lex_error(l, { file, line }, "Unknown directive #%s", directive)
 				return
 			}
 
@@ -860,8 +871,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 			if len(text) > MAX_NAME_LENGTH {
 				lex_error(
 					l,
-					file,
-					line,
+					{ file, line },
 					"The name '%s...' is too long, a name can be at most %d characters",
 					text[:32],
 					MAX_NAME_LENGTH,
@@ -869,12 +879,16 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 				return
 			}
 
-			known := find_known_name(text, hash)
+			known := name_table_slot(&known_name_table, text, hash)
+
+			if known_name_table[known] == "" {
+				known = 0
+			}
+
 			token := Token {
 				kind = known == 0 ? .Ident : known_names[known].kind,
 				known = known,
-				file = file,
-				line = line,
+				pos = { file, line },
 				text = text,
 			}
 			macro := -1
@@ -982,7 +996,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 				i += 1
 			}
 
-			append(&l.tokens, Token { kind = kind, file = file, line = line, text = text })
+			append(&l.tokens, Token { kind = kind, pos = { file, line }, text = text })
 			continue
 		}
 
@@ -1129,13 +1143,13 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 			}
 
 		case:
-			lex_error(l, file, line, "Unexpected character '%c'", rune(ch))
+			lex_error(l, { file, line }, "Unexpected character '%c'", rune(ch))
 			return
 		}
 
 		append(
 			&l.tokens,
-			Token { kind = kind, file = file, line = line, text = string(src[i:i + length]) },
+			Token { kind = kind, pos = { file, line }, text = string(src[i:i + length]) },
 		)
 		i += length
 
@@ -1164,7 +1178,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 	}
 
 	if open_conditions > 0 || skip_depth > 0 {
-		lex_error(l, file, line, "An #if, #ifdef or #ifndef is missing its #endif")
+		lex_error(l, { file, line }, "An #if, #ifdef or #ifndef is missing its #endif")
 	}
 
 	last_line = line
@@ -1217,8 +1231,7 @@ lex_include :: proc(l: ^Lexer, from_file: int, line: i32, path: string) {
 	if l.load_include == nil {
 		lex_error(
 			l,
-			u16(from_file),
-			line,
+			{ u16(from_file), line },
 			"Cannot #include \"%s\": no load_include procedure was supplied",
 			path,
 		)
@@ -1234,12 +1247,12 @@ lex_include :: proc(l: ^Lexer, from_file: int, line: i32, path: string) {
 	)
 
 	if !data_ok {
-		lex_error(l, u16(from_file), line, "Cannot read included file \"%s\"", full_path)
+		lex_error(l, { u16(from_file), line }, "Cannot read included file \"%s\"", full_path)
 		return
 	}
 
 	if len(l.files) >= 65535 {
-		lex_error(l, u16(from_file), line, "Too many included files")
+		lex_error(l, { u16(from_file), line }, "Too many included files")
 		return
 	}
 
@@ -1251,24 +1264,17 @@ lex_include :: proc(l: ^Lexer, from_file: int, line: i32, path: string) {
 Condition_Parser :: struct {
 	l: ^Lexer,
 	tokens: []Token,
-	pos: int,
-	file: u16,
-	line: i32,
+	tok: int,
+	using pos: Pos,
 	unevaluated: int,
 }
 
-eval_condition :: proc(l: ^Lexer, tokens: []Token, file: u16, line: i32) -> bool {
-	p := Condition_Parser { l = l, tokens = tokens, file = file, line = line }
+eval_condition :: proc(l: ^Lexer, tokens: []Token, pos: Pos) -> bool {
+	p := Condition_Parser { l = l, tokens = tokens, pos = pos }
 	value := condition_expr(&p, 0)
 
-	if !l.failed && p.pos < len(tokens) {
-		lex_error(
-			l,
-			file,
-			line,
-			"Unexpected '%s' in the condition of #if or #elif",
-			tokens[p.pos].text,
-		)
+	if !l.failed && p.tok < len(tokens) {
+		lex_error(l, pos, "Unexpected '%s' in the condition of #if or #elif", tokens[p.tok].text)
 	}
 
 	return value != 0
@@ -1279,29 +1285,20 @@ condition_primary :: proc(p: ^Condition_Parser) -> i64 {
 		return 0
 	}
 
-	if p.pos >= len(p.tokens) {
-		lex_error(p.l, p.file, p.line, "The condition of #if or #elif is incomplete")
+	if p.tok >= len(p.tokens) {
+		lex_error(p.l, p.pos, "The condition of #if or #elif is incomplete")
 		return 0
 	}
 
-	tok := p.tokens[p.pos]
-	p.pos += 1
+	tok := p.tokens[p.tok]
+	p.tok += 1
 
 	#partial switch tok.kind {
 	case .Int_Lit, .Uint_Lit:
-		value: u64
-		value_ok: bool
-
-		if len(tok.text) > 2 && (tok.text[1] == 'x' || tok.text[1] == 'X') {
-			value, value_ok = strconv.parse_u64_of_base(tok.text[2:], 16)
-		} else if len(tok.text) > 1 && tok.text[0] == '0' {
-			value, value_ok = strconv.parse_u64_of_base(tok.text[1:], 8)
-		} else {
-			value, value_ok = strconv.parse_u64_of_base(tok.text, 10)
-		}
+		value, value_ok := parse_int_text(tok.text)
 
 		if !value_ok {
-			lex_error(p.l, p.file, p.line, "'%s' is not a valid integer", tok.text)
+			lex_error(p.l, p.pos, "'%s' is not a valid integer", tok.text)
 			return 0
 		}
 
@@ -1332,12 +1329,12 @@ condition_primary :: proc(p: ^Condition_Parser) -> i64 {
 			return 0
 		}
 
-		if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != .RParen {
-			lex_error(p.l, p.file, p.line, "The condition of #if or #elif is missing a ')'")
+		if p.tok >= len(p.tokens) || p.tokens[p.tok].kind != .RParen {
+			lex_error(p.l, p.pos, "The condition of #if or #elif is missing a ')'")
 			return 0
 		}
 
-		p.pos += 1
+		p.tok += 1
 		return value
 
 	case .Ident:
@@ -1345,43 +1342,43 @@ condition_primary :: proc(p: ^Condition_Parser) -> i64 {
 			return 0
 		}
 
-		has_paren := p.pos < len(p.tokens) && p.tokens[p.pos].kind == .LParen
+		has_paren := p.tok < len(p.tokens) && p.tokens[p.tok].kind == .LParen
 
 		if has_paren {
-			p.pos += 1
+			p.tok += 1
 		}
 
-		if p.pos >= len(p.tokens) ||
-		   p.tokens[p.pos].text == "" ||
-		   !is_ident_start(p.tokens[p.pos].text[0]) {
-			lex_error(p.l, p.file, p.line, "Expected a name after 'defined'")
+		if p.tok >= len(p.tokens) ||
+		   p.tokens[p.tok].text == "" ||
+		   !is_ident_start(p.tokens[p.tok].text[0]) {
+			lex_error(p.l, p.pos, "Expected a name after 'defined'")
 			return 0
 		}
 
-		name := p.tokens[p.pos].text
-		p.pos += 1
+		name := p.tokens[p.tok].text
+		p.tok += 1
 
 		if has_paren {
-			if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != .RParen {
-				lex_error(p.l, p.file, p.line, "'defined(%s' is missing a ')'", name)
+			if p.tok >= len(p.tokens) || p.tokens[p.tok].kind != .RParen {
+				lex_error(p.l, p.pos, "'defined(%s' is missing a ')'", name)
 				return 0
 			}
 
-			p.pos += 1
+			p.tok += 1
 		}
 
 		return find_macro(p.l, name) != -1 ? 1 : 0
 	}
 
-	lex_error(p.l, p.file, p.line, "Unexpected '%s' in the condition of #if or #elif", tok.text)
+	lex_error(p.l, p.pos, "Unexpected '%s' in the condition of #if or #elif", tok.text)
 	return 0
 }
 
 condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 	left := condition_primary(p)
 
-	for !p.l.failed && p.pos < len(p.tokens) {
-		op := p.tokens[p.pos].kind
+	for !p.l.failed && p.tok < len(p.tokens) {
+		op := p.tokens[p.tok].kind
 		precedence := 0
 
 		#partial switch op {
@@ -1406,7 +1403,7 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 			break
 		}
 
-		p.pos += 1
+		p.tok += 1
 
 		if op == .Question {
 			if left == 0 {
@@ -1423,17 +1420,12 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 				return 0
 			}
 
-			if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != .Colon {
-				lex_error(
-					p.l,
-					p.file,
-					p.line,
-					"The condition of #if or #elif has a '?' without a ':'",
-				)
+			if p.tok >= len(p.tokens) || p.tokens[p.tok].kind != .Colon {
+				lex_error(p.l, p.pos, "The condition of #if or #elif has a '?' without a ':'")
 				return 0
 			}
 
-			p.pos += 1
+			p.tok += 1
 
 			if left != 0 {
 				p.unevaluated += 1
@@ -1485,7 +1477,7 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 
 		case .Slash, .Percent:
 			if right == 0 && p.unevaluated == 0 {
-				lex_error(p.l, p.file, p.line, "The condition of #if or #elif divides by zero")
+				lex_error(p.l, p.pos, "The condition of #if or #elif divides by zero")
 				return 0
 			}
 

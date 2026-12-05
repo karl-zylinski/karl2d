@@ -331,8 +331,8 @@ spv_global :: proc(g: ^Spv, v: Var_Index, storage: u32) -> u32 {
 	return id
 }
 
-spv_line :: proc(g: ^Spv, file: u16, line: i32) {
-	if line <= 0 {
+spv_line :: proc(g: ^Spv, pos: Pos) {
+	if pos.line <= 0 {
 		return
 	}
 
@@ -340,13 +340,13 @@ spv_line :: proc(g: ^Spv, file: u16, line: i32) {
 		spv_label(g, spv_id(g))
 	}
 
-	if file == g.line_file && line == g.line {
+	if pos.file == g.line_file && pos.line == g.line {
 		return
 	}
 
-	g.line_file = file
-	g.line = line
-	spv_op(&g.body, 8, g.file_ids[file], u32(line), 0)
+	g.line_file = pos.file
+	g.line = pos.line
+	spv_op(&g.body, 8, g.file_ids[pos.file], u32(pos.line), 0)
 }
 
 spv_fn_type :: proc(g: ^Spv, f: Func) -> u32 {
@@ -388,7 +388,7 @@ spv_stmts :: proc(g: ^Spv, first: Stmt_Index) {
 		st := pg.stmts[s]
 
 		if st.kind != .Block && st.kind != .Case && st.kind != .Default {
-			spv_line(g, st.file, st.line)
+			spv_line(g, st.pos)
 		}
 
 		switch st.kind {
@@ -449,7 +449,7 @@ spv_stmts :: proc(g: ^Spv, first: Stmt_Index) {
 			spv_label(g, cond_label)
 
 			if st.expr != 0 {
-				spv_line(g, st.file, st.line)
+				spv_line(g, st.pos)
 				cond := spv_expr(g, st.expr)
 				spv_code(g, 250, cond, body_label, merge_label)
 				g.terminated = true
@@ -467,7 +467,7 @@ spv_stmts :: proc(g: ^Spv, first: Stmt_Index) {
 			spv_label(g, continue_label)
 
 			if st.post != 0 {
-				spv_line(g, st.file, st.line)
+				spv_line(g, st.pos)
 				spv_expr(g, st.post)
 			}
 
@@ -628,7 +628,7 @@ spv_function :: proc(g: ^Spv, fi: Func_Index) {
 				continue
 			}
 
-			spv_line(g, v.file, v.line)
+			spv_line(g, v.pos)
 			value := spv_expr(g, v.init)
 			spv_code(g, 62, g.var_ids[d.index], value)
 		}
