@@ -566,6 +566,8 @@ opt_stmts :: proc(pg: ^Program, first: Stmt_Index) {
 	}
 }
 
+// Folds constant expressions, replaces uses of constant variables with their values and removes
+// `if` and ternary branches that can never run. The emitters then see smaller expression trees.
 optimize_program :: proc(pg: ^Program) {
 	for &v in pg.vars {
 		if v.kind == .Global || v.kind == .Uniform {
