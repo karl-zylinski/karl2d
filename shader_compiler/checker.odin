@@ -428,6 +428,8 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 		return
 	}
 
+	// A struct inside a function is written at the top of the output, so it gets a new name that
+	// can't clash with other structs. We keep the old name in `local_name` for error messages.
 	if len(ch.scope_marks) > 0 {
 		pg.types[type].local_name = name.text
 		pg.types[type].name = fmt.aprintf(
@@ -528,6 +530,7 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 		fields = fields,
 		stages = { ch.stage },
 	})
+	
 	append(&pg.decls, Decl { kind = .Struct, index = i32(len(pg.types) - 1) })
 	return Type_Index(len(pg.types) - 1)
 }
@@ -627,7 +630,12 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 	type := declare_struct(ch, b.name, fields[:])
 	append(&ch.symbols, Symbol { kind = .Type, name = b.name.text, index = i32(type) })
 
-	if type == T_NONE || declare_global(ch, b.q, location, type, b.instance, {}) == 0 {
+	if type == T_NONE {
+		declare_invalid(ch, .Var, b.instance.text)
+		return
+	}
+
+	if declare_global(ch, b.q, location, type, b.instance, {}) == 0 {
 		declare_invalid(ch, .Var, b.instance.text)
 	}
 }
@@ -665,12 +673,14 @@ check_var_type_and_init :: proc(
 	}
 
 	if unsized {
-		if init.expr == 0 || pg.types[pg.exprs[init.expr].type].kind != .Array {
+		init_type := pg.exprs[init.expr].type
+
+		if pg.types[init_type].kind != .Array {
 			check_error(ch, v.name.pos, "The array '%s' needs a size", v.name.text)
 			return T_NONE, {}, false
 		}
 
-		type = pg.exprs[init.expr].type
+		type = init_type
 	}
 
 	return type, init, true
