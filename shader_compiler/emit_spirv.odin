@@ -33,7 +33,7 @@ Spv_Fn_Type :: struct {
 
 Spv :: struct {
 	pg: ^Program,
-	stage: Stage,
+	stage: Shader_Stage,
 	next_id: u32,
 	debug: [dynamic]u32,
 	annotations: [dynamic]u32,
@@ -650,7 +650,7 @@ spv_function :: proc(g: ^Spv, fi: Func_Index) {
 	spv_op(&g.code, 56)
 }
 
-emit_spirv :: proc(pg: ^Program, stage: Stage) -> []u8 {
+emit_spirv :: proc(pg: ^Program, stage: Shader_Stage) -> []u8 {
 	g := &Spv {
 		pg = pg,
 		stage = stage,

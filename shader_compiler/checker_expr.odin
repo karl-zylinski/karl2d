@@ -22,14 +22,6 @@ is_assignable :: proc(mode: Operand_Mode) -> bool {
 }
 
 new_expr :: proc(pg: ^Program, e: Expr) -> Expr_Index {
-	e := e
-	depth := max(pg.exprs[e.a].depth, pg.exprs[e.b].depth, pg.exprs[e.c].depth)
-
-	for i in 0..<e.args_count {
-		depth = max(depth, pg.exprs[pg.expr_args[e.args_start + i]].depth)
-	}
-
-	e.depth = depth + 1
 	append(&pg.exprs, e)
 	return Expr_Index(len(pg.exprs) - 1)
 }
@@ -553,14 +545,6 @@ mark_written :: proc(pg: ^Program, e: Expr_Index) {
 	}
 }
 
-mark_dynamic_index :: proc(pg: ^Program, e: Expr_Index) {
-	root := pg.exprs[expr_root(pg, e)]
-
-	if root.kind == .Var {
-		pg.vars[root.var].dynamic_index = true
-	}
-}
-
 expr_is_pure :: proc(pg: ^Program, e: Expr_Index) -> bool {
 	if e == 0 {
 		return true
@@ -753,16 +737,6 @@ check_expr :: proc(ch: ^Checker, e: Ast_Expr_Index) -> Operand {
 	}
 
 	if result.mode == .Invalid {
-		return {}
-	}
-
-	if pg.exprs[result.expr].depth > MAX_EXPR_DEPTH {
-		check_error(
-			ch,
-			pg.exprs[result.expr].file,
-			pg.exprs[result.expr].line,
-			"The expression is too long. Split it into several statements",
-		)
 		return {}
 	}
 
@@ -1046,10 +1020,6 @@ check_index :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		return {}
 	}
 
-	if idx_expr.kind != .Literal && base.kind != .Vector {
-		mark_dynamic_index(pg, e)
-	}
-
 	index := new_expr(pg, Expr {
 		kind = .Index,
 		type = result,
@@ -1310,8 +1280,9 @@ check_name :: proc(ch: ^Checker, tok: Token) -> Operand {
 
 	var := pg.vars[v]
 
-	if var.has_const_value {
-		return { new_literal(pg, var.type, var.ival, var.fval, tok.file, tok.line), .Constant }
+	if var.is_const && var.init != 0 && pg.exprs[var.init].kind == .Literal {
+		value := pg.exprs[var.init]
+		return { new_literal(pg, var.type, value.ival, value.fval, tok.file, tok.line), .Constant }
 	}
 
 	e := new_expr(pg, Expr {
@@ -1373,10 +1344,8 @@ lookup_builtin_var :: proc(ch: ^Checker, tok: Token) -> Var_Index {
 		pg.uses_frag_coord_flip = true
 	}
 
-	for i in 1..<len(pg.vars) {
-		if pg.vars[i].kind == .Builtin && pg.vars[i].builtin == builtin {
-			return Var_Index(i)
-		}
+	if pg.builtin_vars[builtin] != 0 {
+		return pg.builtin_vars[builtin]
 	}
 
 	append(&pg.vars, Var {
@@ -1387,7 +1356,8 @@ lookup_builtin_var :: proc(ch: ^Checker, tok: Token) -> Var_Index {
 		location = -1,
 	})
 
-	return Var_Index(len(pg.vars) - 1)
+	pg.builtin_vars[builtin] = Var_Index(len(pg.vars) - 1)
+	return pg.builtin_vars[builtin]
 }
 
 check_array_construct :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
@@ -1838,7 +1808,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	}
 
 	if builtin == .DFdx || builtin == .DFdy || builtin == .Fwidth {
-		mark_fragment_only(ch, tok)
+		record_ref(ch, { .Fragment_Only, i32(builtin) }, tok.file, tok.line)
 	}
 
 	if builtin == .DFdy {

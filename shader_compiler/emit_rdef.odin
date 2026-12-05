@@ -74,7 +74,7 @@ rdef_type :: proc(pg: ^Program, buf: ^[dynamic]u8, t: Type_Index) -> u32 {
 
 emit_rdef :: proc(
 	pg: ^Program,
-	stage: Stage,
+	stage: Shader_Stage,
 	constants_used: bool,
 	textures_used: bit_set[0..<32],
 ) -> []u8 {

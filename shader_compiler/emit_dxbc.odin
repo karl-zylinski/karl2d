@@ -129,7 +129,7 @@ Dx_Marker :: struct {
 
 Dx :: struct {
 	pg: ^Program,
-	stage: Stage,
+	stage: Shader_Stage,
 	code: [dynamic]u32,
 	top: u32,
 	max_temps: u32,
@@ -1226,7 +1226,7 @@ dx_decl :: proc(out: ^[dynamic]u32, opcode: u32, operand: u32, register: u32, ex
 	append(out, ..extra)
 }
 
-emit_dxbc :: proc(pg: ^Program, stage: Stage, options: Compile_Options) -> []u8 {
+emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -> []u8 {
 	g := &Dx {
 		pg = pg,
 		stage = stage,

@@ -610,7 +610,7 @@ glsl_interpolation :: proc(g: ^Glsl_Emitter, v: Var) {
 	}
 }
 
-emit_glsl :: proc(pg: ^Program, stage: Stage, es: bool) -> []u8 {
+emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 	g := Glsl_Emitter {
 		pg = pg,
 		line = 1,
@@ -639,7 +639,7 @@ emit_glsl :: proc(pg: ^Program, stage: Stage, es: bool) -> []u8 {
 
 		ty := pg.types[d.index]
 
-		if ty.stage != .Shared && ty.stage != stage {
+		if stage not_in ty.stages {
 			continue
 		}
 

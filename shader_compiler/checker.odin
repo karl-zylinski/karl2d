@@ -2,9 +2,7 @@
 #+private package
 package karl2d_shader_compiler
 
-import "base:runtime"
 import "core:fmt"
-import "core:slice"
 import "core:strings"
 
 MAX_TEXTURES :: 16
@@ -14,19 +12,19 @@ MAX_CONSTANTS_SIZE :: 65536
 Checker :: struct {
 	pg: ^Program,
 	ast: ^Ast,
-	error_allocator: runtime.Allocator,
-	stage: Stage,
+	stage: Shader_Stage,
 	symbols: [dynamic]Symbol,
 	scope_marks: [dynamic]int,
 	cur_func: Func_Index,
 	found_return: bool,
 	loop_depth: int,
 	switch_depth: int,
-	owner: Ref_Node,
 	refs: [dynamic]Ref,
-	reached_funcs: []bit_set[Stage],
-	visiting_funcs: []bit_set[Stage],
-	reached_inits: []bit_set[Stage],
+	func_refs: [dynamic]Ref_Range,
+	var_refs: [dynamic]Ref_Range,
+	reached_funcs: []bit_set[Shader_Stage],
+	visiting_funcs: []bit_set[Shader_Stage],
+	reached_inits: []bit_set[Shader_Stage],
 	errors: ^[dynamic]Compile_Error,
 	failed: bool,
 }
@@ -47,6 +45,7 @@ Ref_Kind :: enum u8 {
 	None,
 	Func,
 	Var,
+	Fragment_Only,
 }
 
 Ref_Node :: struct {
@@ -55,20 +54,14 @@ Ref_Node :: struct {
 }
 
 Ref :: struct {
-	from: Ref_Node,
 	to: Ref_Node,
 	file: u16,
 	line: i32,
 }
 
-Qualifiers :: struct {
-	is_const: bool,
-	is_uniform: bool,
-	is_in: bool,
-	is_out: bool,
-	is_inout: bool,
-	interpolation: Interpolation,
-	location: i32,
+Ref_Range :: struct {
+	start: i32,
+	count: i32,
 }
 
 check :: proc(
@@ -82,6 +75,8 @@ check :: proc(
 		errors = errors,
 		symbols = make([dynamic]Symbol, 0, 128, pg.allocator),
 		refs = make([dynamic]Ref, 0, 64, pg.allocator),
+		func_refs = make([dynamic]Ref_Range, 0, 16, pg.allocator),
+		var_refs = make([dynamic]Ref_Range, 0, 64, pg.allocator),
 		scope_marks = make([dynamic]int, 0, 32, pg.allocator),
 	}
 
@@ -90,7 +85,7 @@ check :: proc(
 	check_stage(ch, fragment_ast, .Fragment)
 
 	if !ch.failed {
-		check_links(ch, vertex_ast.root_file, fragment_ast.root_file)
+		check_whole_program(ch, vertex_ast.root_file, fragment_ast.root_file)
 	}
 
 	return !ch.failed
@@ -101,7 +96,7 @@ check_error :: proc(ch: ^Checker, file: u16, line: i32, format: string, args: ..
 	add_error(ch.errors, ch.pg.files, file, line, format, ..args)
 }
 
-check_stage :: proc(ch: ^Checker, ast: ^Ast, stage: Stage) {
+check_stage :: proc(ch: ^Checker, ast: ^Ast, stage: Shader_Stage) {
 	ch.ast = ast
 	ch.stage = stage
 	clear(&ch.symbols)
@@ -142,11 +137,7 @@ pop_scope :: proc(ch: ^Checker) {
 }
 
 record_ref :: proc(ch: ^Checker, to: Ref_Node, file: u16, line: i32) {
-	if ch.owner.kind == .None {
-		return
-	}
-
-	append(&ch.refs, Ref { from = ch.owner, to = to, file = file, line = line })
+	append(&ch.refs, Ref { to = to, file = file, line = line })
 }
 
 lookup_symbol :: proc(ch: ^Checker, name: string) -> (Symbol, bool) {
@@ -239,26 +230,16 @@ declare_invalid :: proc(ch: ^Checker, kind: Symbol_Kind, name: string) {
 	append(&ch.symbols, Symbol { kind = kind, name = name })
 }
 
-check_qualifiers :: proc(ch: ^Checker, aq: Ast_Qualifiers) -> Qualifiers {
-	q := Qualifiers {
-		is_const = aq.is_const,
-		is_uniform = aq.is_uniform,
-		is_in = aq.is_in,
-		is_out = aq.is_out,
-		is_inout = aq.is_inout,
-		interpolation = aq.interpolation,
-		location = -1,
+check_location :: proc(ch: ^Checker, q: Ast_Qualifiers) -> i32 {
+	if q.location == 0 {
+		return -1
 	}
 
-	if aq.location == 0 {
-		return q
-	}
-
-	tok := ast_expr_start(ch.ast, aq.location)
-	e := check_expr(ch, aq.location).expr
+	tok := ast_expr_start(ch.ast, q.location)
+	e := check_expr(ch, q.location).expr
 
 	if e == 0 {
-		return q
+		return -1
 	}
 
 	ex := ch.pg.exprs[e]
@@ -266,11 +247,10 @@ check_qualifiers :: proc(ch: ^Checker, aq: Ast_Qualifiers) -> Qualifiers {
 	if ex.kind != .Literal || (ex.type != T_INT && ex.type != T_UINT) || ex.ival < 0 ||
 	   ex.ival > i64(max(i32)) {
 		check_error(ch, tok.file, tok.line, "Expected a constant integer")
-		return q
+		return -1
 	}
 
-	q.location = i32(ex.ival)
-	return q
+	return i32(ex.ival)
 }
 
 check_type :: proc(ch: ^Checker, t: Ast_Type) -> Type_Index {
@@ -384,7 +364,7 @@ check_array_suffix :: proc(
 ) -> (result: Type_Index, unsized: bool) {
 	pg := ch.pg
 
-	if !suffix.present || type == T_NONE {
+	if (!suffix.unsized && suffix.size == 0) || type == T_NONE {
 		return type, false
 	}
 
@@ -523,7 +503,7 @@ share_type :: proc(pg: ^Program, type: Type_Index) -> bool {
 		}
 	}
 
-	pg.types[type].stage = .Shared
+	pg.types[type].stages = { .Vertex, .Fragment }
 
 	for f in ty.fields {
 		if !share_type(pg, f.type) {
@@ -543,7 +523,7 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 				continue
 			}
 
-			if t.stage == ch.stage {
+			if t.stages == { ch.stage } {
 				continue
 			}
 
@@ -563,11 +543,11 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 			}
 
 			if same {
-				t.stage = .Shared
+				t.stages = { .Vertex, .Fragment }
 				return Type_Index(t_idx)
 			}
 
-			if t.stage == .Shared {
+			if t.stages == { .Vertex, .Fragment } {
 				check_error(
 					ch,
 					name.file,
@@ -590,14 +570,19 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 		offset += field_size
 	}
 
-	append(&pg.types, Type { kind = .Struct, name = name.text, fields = fields, stage = ch.stage })
+	append(&pg.types, Type {
+		kind = .Struct,
+		name = name.text,
+		fields = fields,
+		stages = { ch.stage },
+	})
 	append(&pg.decls, Decl { kind = .Struct, index = i32(len(pg.types) - 1) })
 	return Type_Index(len(pg.types) - 1)
 }
 
 check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 	pg := ch.pg
-	q := check_qualifiers(ch, b.q)
+	location := check_location(ch, b.q)
 	fields := make([dynamic]Field, 0, 8, pg.allocator)
 	names := make([dynamic]Token, 0, 8, pg.allocator)
 
@@ -698,7 +683,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 
 	if !b.has_instance {
 		for f, f_idx in fields {
-			if declare_global(ch, q, f.type, names[f_idx], {}) == 0 {
+			if declare_global(ch, b.q, location, f.type, names[f_idx], {}) == 0 {
 				declare_invalid(ch, .Var, names[f_idx].text)
 			}
 		}
@@ -723,7 +708,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 	type := declare_struct(ch, b.name, fields[:])
 	append(&ch.symbols, Symbol { kind = .Type, name = b.name.text, index = i32(type) })
 
-	if type == T_NONE || declare_global(ch, q, type, b.instance, {}) == 0 {
+	if type == T_NONE || declare_global(ch, b.q, location, type, b.instance, {}) == 0 {
 		declare_invalid(ch, .Var, b.instance.text)
 	}
 }
@@ -741,7 +726,7 @@ declare_invalid_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 
 check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 	pg := ch.pg
-	q := check_qualifiers(ch, v.q)
+	location := check_location(ch, v.q)
 	base_type := check_type(ch, v.type)
 	type, unsized := check_array_suffix(ch, base_type, v.suffix)
 	init: Operand
@@ -753,9 +738,7 @@ check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 	}
 
 	if v.init != 0 {
-		ch.owner = { .Var, 0 }
 		init = check_expr(ch, v.init)
-		ch.owner = {}
 	}
 
 	if v.init != 0 && init.mode == .Invalid {
@@ -773,20 +756,24 @@ check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 		type = pg.exprs[init.expr].type
 	}
 
-	declared := declare_global(ch, q, type, v.name, init)
+	declared := declare_global(ch, v.q, location, type, v.name, init)
 
 	if declared == 0 {
 		declare_invalid(ch, .Var, v.name.text)
+		return
 	}
 
-	for &r in ch.refs[refs_start:] {
-		r.from.index = i32(declared)
+	resize(&ch.var_refs, len(pg.vars))
+
+	if ch.var_refs[declared].count == 0 {
+		ch.var_refs[declared] = { i32(refs_start), i32(len(ch.refs) - refs_start) }
 	}
 }
 
 declare_global :: proc(
 	ch: ^Checker,
-	q: Qualifiers,
+	q: Ast_Qualifiers,
+	location: i32,
 	type: Type_Index,
 	name: Token,
 	init_operand: Operand,
@@ -821,10 +808,10 @@ declare_global :: proc(
 	v := Var {
 		name = name.text,
 		type = type,
-		stage = ch.stage,
+		stages = { ch.stage },
 		file = name.file,
 		line = name.line,
-		location = q.location,
+		location = location,
 		interpolation = q.interpolation,
 		init = init,
 		kind = .Global,
@@ -906,7 +893,7 @@ declare_global :: proc(
 				continue
 			}
 
-			if ev.stage == ch.stage || ev.stage == .Shared {
+			if ch.stage in ev.stages {
 				break
 			}
 
@@ -915,13 +902,13 @@ declare_global :: proc(
 					ch,
 					name.file,
 					name.line,
-					"The uniform '%s' has a different type in the other stage",
+					"The uniform '%s' has a different type in the other shader",
 					name.text,
 				)
 				return 0
 			}
 
-			pg.vars[existing].stage = .Shared
+			pg.vars[existing].stages = { .Vertex, .Fragment }
 			append(&ch.symbols, Symbol { kind = .Var, name = ev.name, index = i32(existing) })
 			return existing
 		}
@@ -1035,7 +1022,7 @@ declare_global :: proc(
 					ch,
 					name.file,
 					name.line,
-					"'%s' is a '%s' here but a '%s' in the vertex stage",
+					"'%s' is a '%s' here but a '%s' in the vertex shader",
 					name.text,
 					type_name(pg, type),
 					type_name(pg, vv.type),
@@ -1048,7 +1035,7 @@ declare_global :: proc(
 					ch,
 					name.file,
 					name.line,
-					"'%s' has a different interpolation in the vertex stage",
+					"'%s' has a different interpolation in the vertex shader",
 					name.text,
 				)
 				return 0
@@ -1062,7 +1049,7 @@ declare_global :: proc(
 			ch,
 			name.file,
 			name.line,
-			"The fragment input '%s' has no matching 'out' in the vertex stage",
+			"The fragment input '%s' has no matching 'out' in the vertex shader",
 			name.text,
 		)
 		return 0
@@ -1086,7 +1073,6 @@ declare_global :: proc(
 		}
 
 		v.is_const = true
-		set_const_value(pg, &v, init)
 	}
 
 	idx := declare_var(ch, v)
@@ -1096,18 +1082,6 @@ declare_global :: proc(
 	}
 
 	return idx
-}
-
-set_const_value :: proc(pg: ^Program, v: ^Var, init: Expr_Index) {
-	ex := pg.exprs[init]
-
-	if ex.kind != .Literal {
-		return
-	}
-
-	v.has_const_value = true
-	v.ival = ex.ival
-	v.fval = ex.fval
 }
 
 check_function :: proc(ch: ^Checker, f: Ast_Func) {
@@ -1164,7 +1138,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 			name = param_name.text,
 			type = param_type,
 			kind = .Param,
-			stage = ch.stage,
+			stages = { ch.stage },
 			is_const = pq.is_const,
 			file = param_name.file,
 			line = param_name.line,
@@ -1310,9 +1284,10 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 	pg.funcs[func_idx].line = name.line
 	ch.cur_func = func_idx
 	ch.found_return = false
-	ch.owner = { .Func, i32(func_idx) }
+	refs_start := len(ch.refs)
 	body := check_block(ch, f.body, false)
-	ch.owner = {}
+	resize(&ch.func_refs, len(pg.funcs))
+	ch.func_refs[func_idx] = { i32(refs_start), i32(len(ch.refs) - refs_start) }
 	ch.cur_func = 0
 
 	if return_type != T_VOID && !ch.found_return {
@@ -1436,7 +1411,7 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 		name = name.text,
 		type = type,
 		kind = .Local,
-		stage = ch.stage,
+		stages = { ch.stage },
 		is_const = av.q.is_const,
 		file = name.file,
 		line = name.line,
@@ -1463,8 +1438,6 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 			declare_invalid(ch, .Var, name.text)
 			return 0
 		}
-
-		set_const_value(pg, &v, init)
 	}
 
 	idx := declare_var(ch, v)
@@ -1660,7 +1633,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 		)
 
 	case .Discard:
-		mark_fragment_only(ch, tok)
+		record_ref(ch, { .Fragment_Only, 0 }, tok.file, tok.line)
 		return new_stmt(pg, Stmt { kind = .Discard, file = tok.file, line = tok.line })
 
 	case .Switch:
@@ -1767,50 +1740,8 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 	)
 }
 
-mark_fragment_only :: proc(ch: ^Checker, tok: Token) {
-	if ch.cur_func == 0 {
-		return
-	}
-
-	f := &ch.pg.funcs[ch.cur_func]
-
-	if f.fragment_only {
-		return
-	}
-
-	f.fragment_only = true
-	f.fragment_only_file = tok.file
-	f.fragment_only_line = tok.line
-	f.fragment_only_what = tok.text
-}
-
-ref_node_less :: proc(a: Ref_Node, b: Ref_Node) -> bool {
-	if a.kind != b.kind {
-		return a.kind < b.kind
-	}
-
-	return a.index < b.index
-}
-
-check_reachable_refs :: proc(ch: ^Checker, from: Ref_Node, stage: Stage) {
-	lo := 0
-	hi := len(ch.refs)
-
-	for lo < hi {
-		mid := (lo + hi) / 2
-
-		if ref_node_less(ch.refs[mid].from, from) {
-			lo = mid + 1
-		} else {
-			hi = mid
-		}
-	}
-
-	for r in ch.refs[lo:] {
-		if r.from != from {
-			break
-		}
-
+check_reachable_refs :: proc(ch: ^Checker, range: Ref_Range, stage: Shader_Stage, user: string) {
+	for r in ch.refs[range.start:][:range.count] {
 		switch r.to.kind {
 		case .None:
 
@@ -1819,11 +1750,39 @@ check_reachable_refs :: proc(ch: ^Checker, from: Ref_Node, stage: Stage) {
 
 		case .Var:
 			check_reachable_var(ch, Var_Index(r.to.index), stage, r.file, r.line)
+
+		case .Fragment_Only:
+			if stage != .Vertex {
+				continue
+			}
+
+			what := "discard"
+
+			if Builtin(r.to.index) == .Texture {
+				what = "texture with a mip bias"
+			} else if r.to.index != 0 {
+				what = builtin_names[Builtin(r.to.index)]
+			}
+
+			check_error(
+				ch,
+				r.file,
+				r.line,
+				"'%s' only works in the fragment shader, but '%s' is used by the vertex shader",
+				what,
+				user,
+			)
 		}
 	}
 }
 
-check_reachable_var :: proc(ch: ^Checker, vi: Var_Index, stage: Stage, file: u16, line: i32) {
+check_reachable_var :: proc(
+	ch: ^Checker,
+	vi: Var_Index,
+	stage: Shader_Stage,
+	file: u16,
+	line: i32,
+) {
 	v := ch.pg.vars[vi]
 
 	if v.kind == .Builtin {
@@ -1832,7 +1791,7 @@ check_reachable_var :: proc(ch: ^Checker, vi: Var_Index, stage: Stage, file: u16
 		               v.builtin == .Instance_ID
 
 		if vertex_only != (stage == .Vertex) {
-			check_error(ch, file, line, "'%s' cannot be used in this stage", v.name)
+			check_error(ch, file, line, "'%s' cannot be used in this shader", v.name)
 		}
 
 		return
@@ -1843,10 +1802,16 @@ check_reachable_var :: proc(ch: ^Checker, vi: Var_Index, stage: Stage, file: u16
 	}
 
 	ch.reached_inits[vi] += { stage }
-	check_reachable_refs(ch, { .Var, i32(vi) }, stage)
+	check_reachable_refs(ch, ch.var_refs[vi], stage, v.name)
 }
 
-check_reachable_func :: proc(ch: ^Checker, fi: Func_Index, stage: Stage, file: u16, line: i32) {
+check_reachable_func :: proc(
+	ch: ^Checker,
+	fi: Func_Index,
+	stage: Shader_Stage,
+	file: u16,
+	line: i32,
+) {
 	pg := ch.pg
 	f := pg.funcs[fi]
 
@@ -1870,36 +1835,21 @@ check_reachable_func :: proc(ch: ^Checker, fi: Func_Index, stage: Stage, file: u
 		return
 	}
 
-	if f.fragment_only && stage == .Vertex {
-		check_error(
-			ch,
-			f.fragment_only_file,
-			f.fragment_only_line,
-			"'%s' only works in the fragment stage, but the function '%s' is used by the vertex " +
-			"stage",
-			f.fragment_only_what,
-			f.name,
-		)
-		return
-	}
-
 	ch.reached_funcs[fi] += { stage }
 	ch.visiting_funcs[fi] += { stage }
-	check_reachable_refs(ch, { .Func, i32(fi) }, stage)
+	check_reachable_refs(ch, ch.func_refs[fi], stage, f.name)
 	ch.visiting_funcs[fi] -= { stage }
 }
 
-check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16) {
+check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16) {
 	pg := ch.pg
-	ch.reached_funcs = make([]bit_set[Stage], len(pg.funcs), pg.allocator)
-	ch.visiting_funcs = make([]bit_set[Stage], len(pg.funcs), pg.allocator)
-	ch.reached_inits = make([]bit_set[Stage], len(pg.vars), pg.allocator)
+	ch.reached_funcs = make([]bit_set[Shader_Stage], len(pg.funcs), pg.allocator)
+	ch.visiting_funcs = make([]bit_set[Shader_Stage], len(pg.funcs), pg.allocator)
+	ch.reached_inits = make([]bit_set[Shader_Stage], len(pg.vars), pg.allocator)
+	resize(&ch.func_refs, len(pg.funcs))
+	resize(&ch.var_refs, len(pg.vars))
 
-	slice.stable_sort_by(ch.refs[:], proc(a: Ref, b: Ref) -> bool {
-		return ref_node_less(a.from, b.from)
-	})
-
-	for stage in ([2]Stage { .Vertex, .Fragment }) {
+	for stage in Shader_Stage {
 		if pg.main_funcs[stage] == 0 {
 			check_error(
 				ch,
@@ -1921,10 +1871,9 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 			1,
 			"The fragment shader has no output. Declare one such as 'out vec4 final_color;'",
 		)
-		return
 	}
 
-	for u in pg.uniforms {
+	uniform_names: for u in pg.uniforms {
 		uniform := pg.vars[u]
 
 		for v in pg.vars {
@@ -1941,7 +1890,7 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 					"and fragment shader, rename one of them",
 					v.name,
 				)
-				return
+				continue uniform_names
 			}
 		}
 
@@ -1955,7 +1904,7 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 					"and fragment shader, rename one of them",
 					uniform.name,
 				)
-				return
+				continue uniform_names
 			}
 		}
 
@@ -1969,7 +1918,7 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 					"and fragment shader, rename one of them",
 					f.name,
 				)
-				return
+				continue uniform_names
 			}
 		}
 	}
@@ -1990,7 +1939,7 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 				"The uniforms are too big. All uniforms together can use at most %d bytes",
 				MAX_CONSTANTS_SIZE,
 			)
-			return
+			break
 		}
 	}
 
@@ -2018,13 +1967,13 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 				"The location of '%s' is already used or too large",
 				v.name,
 			)
-			return
+			continue
 		}
 
 		used_locations += { int(v.location) }
 	}
 
-	for i, i_idx in pg.inputs {
+	input_names: for i, i_idx in pg.inputs {
 		v := pg.vars[i]
 		semantic_name, semantic_index := dxbc_input_semantic(v.name)
 
@@ -2036,12 +1985,12 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 				"The name of the input '%s' ends in too many digits",
 				v.name,
 			)
-			return
+			continue
 		}
 
 		if len(semantic_name) >= 3 && strings.equal_fold(semantic_name[:3], "sv_") {
 			check_error(ch, v.file, v.line, "Input names can't start with 'SV_'")
-			return
+			continue
 		}
 
 		for other in pg.inputs[:i_idx] {
@@ -2065,7 +2014,7 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 				v.name,
 				pg.vars[other].name,
 			)
-			return
+			continue input_names
 		}
 	}
 
@@ -2082,7 +2031,7 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 
 		if next_location >= 32 {
 			check_error(ch, pg.vars[i].file, pg.vars[i].line, "Too many vertex inputs")
-			return
+			break
 		}
 
 		pg.vars[i].location = i32(next_location)

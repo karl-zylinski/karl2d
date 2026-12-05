@@ -93,7 +93,6 @@ Ast_Type :: struct {
 
 Ast_Array_Suffix :: struct {
 	tok: Token,
-	present: bool,
 	unsized: bool,
 	size: Ast_Expr_Index,
 }
@@ -397,7 +396,7 @@ parse_qualifiers :: proc(ps: ^Parser) -> Ast_Qualifiers {
 				"'noperspective' is not supported, because GLSL ES (web and Android) does not " +
 				"have it. Remove it: when gl_Position.w is 1, as it is in 2D, it makes no " +
 				"difference. With a perspective projection, multiply the value by gl_Position.w " +
-				"in the vertex stage and by gl_FragCoord.w in the fragment stage",
+				"in the vertex shader and by gl_FragCoord.w in the fragment shader",
 			)
 			return q
 		case .Kw_Highp, .Kw_Mediump, .Kw_Lowp:
@@ -474,7 +473,7 @@ parse_array_suffix :: proc(ps: ^Parser) -> Ast_Array_Suffix {
 		return {}
 	}
 
-	suffix := Ast_Array_Suffix { tok = advance(ps), present = true }
+	suffix := Ast_Array_Suffix { tok = advance(ps) }
 
 	if accept(ps, .RBracket) {
 		suffix.unsized = true

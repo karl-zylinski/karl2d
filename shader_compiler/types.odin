@@ -36,7 +36,7 @@ Type :: struct {
 	name: string,
 	fields: []Field,
 	local_name: string,
-	stage: Stage,
+	stages: bit_set[Shader_Stage],
 }
 
 T_NONE :: Type_Index(0)

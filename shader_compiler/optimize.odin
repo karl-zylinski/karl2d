@@ -375,10 +375,6 @@ opt_expr :: proc(pg: ^Program, e: Expr_Index) -> Expr_Index {
 				pg.exprs[e].a = a
 			}
 
-			if pg.types[pg.exprs[ex.a].type].kind != .Vector {
-				mark_dynamic_index(pg, ex.a)
-			}
-
 			return e
 		}
 
@@ -575,8 +571,6 @@ opt_stmts :: proc(pg: ^Program, first: Stmt_Index) {
 
 optimize_program :: proc(pg: ^Program) {
 	for &v in pg.vars {
-		v.dynamic_index = false
-
 		if v.kind == .Global || v.kind == .Uniform {
 			v.init = opt_expr(pg, v.init)
 		}

@@ -349,10 +349,7 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 			)
 
 			if b == .Texture {
-				mark_fragment_only(
-					ch,
-					Token { file = tok.file, line = tok.line, text = "texture with a mip bias" },
-				)
+				record_ref(ch, { .Fragment_Only, i32(b) }, tok.file, tok.line)
 			}
 		}
 

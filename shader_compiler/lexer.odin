@@ -110,7 +110,6 @@ Lexer :: struct {
 	allocator: runtime.Allocator,
 	errors: ^[dynamic]Compile_Error,
 	load_include: Load_Include_Proc,
-	root_filename: string,
 	stage: Shader_Stage,
 	files: ^[dynamic]Source_File,
 	included: [dynamic]int,
@@ -132,7 +131,6 @@ lex :: proc(
 		allocator = allocator,
 		errors = errors,
 		load_include = load_include,
-		root_filename = filename,
 		stage = stage,
 		files = files,
 		included = make([dynamic]int, 0, 8, allocator),
@@ -276,7 +274,7 @@ expand_tokens :: proc(
 	condition_start: int,
 	depth: int,
 ) {
-	if depth > 256 {
+	if depth > MAX_NESTING {
 		lex_error(l, at.file, at.line, "Macros are nested too deeply")
 		return
 	}
@@ -1230,7 +1228,7 @@ lex_include :: proc(l: ^Lexer, from_file: int, line: i32, path: string) {
 	data, data_ok := l.load_include(
 		full_path,
 		l.files[from_file].name,
-		l.root_filename,
+		l.files[l.included[0]].name,
 		l.stage,
 		l.allocator,
 	)

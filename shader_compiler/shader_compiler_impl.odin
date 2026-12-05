@@ -5,12 +5,6 @@ package karl2d_shader_compiler
 import "base:runtime"
 import "core:fmt"
 
-Stage :: enum u8 {
-	Shared,
-	Vertex,
-	Fragment,
-}
-
 Source_File :: struct {
 	name: string,
 	source: []u8,
@@ -57,7 +51,6 @@ Expr :: struct {
 	var: Var_Index,
 	func: Func_Index,
 	field: i32,
-	depth: u16,
 	ival: i64,
 	fval: f64,
 }
@@ -131,24 +124,21 @@ Var :: struct {
 	name: string,
 	type: Type_Index,
 	kind: Var_Kind,
-	stage: Stage,
+	stages: bit_set[Shader_Stage],
 	is_const: bool,
-	has_const_value: bool,
 	dynamic_index: bool,
 	written: bool,
 	keep_decl: bool,
 	param_qualifier: Param_Qualifier,
 	interpolation: Interpolation,
 	builtin: Builtin_Var,
-	used: bit_set[Stage],
-	used_init: bit_set[Stage],
+	used: bit_set[Shader_Stage],
+	used_init: bit_set[Shader_Stage],
 	file: u16,
 	line: i32,
 	location: i32,
 	offset: i32,
 	init: Expr_Index,
-	ival: i64,
-	fval: f64,
 }
 
 Func :: struct {
@@ -157,11 +147,7 @@ Func :: struct {
 	params: []Var_Index,
 	body: Stmt_Index,
 	has_body: bool,
-	fragment_only: bool,
-	fragment_only_file: u16,
-	fragment_only_line: i32,
-	fragment_only_what: string,
-	used: bit_set[Stage],
+	used: bit_set[Shader_Stage],
 	file: u16,
 	line: i32,
 }
@@ -189,7 +175,8 @@ Program :: struct {
 	decls: [dynamic]Decl,
 	uses_frag_coord_flip: bool,
 	frag_coord_flip_offset: int,
-	main_funcs: [Stage]Func_Index,
+	main_funcs: [Shader_Stage]Func_Index,
+	builtin_vars: [Builtin_Var]Var_Index,
 	uniforms: [dynamic]Var_Index,
 	textures: [dynamic]Var_Index,
 	inputs: [dynamic]Var_Index,
@@ -337,7 +324,7 @@ _compile :: proc(
 	return Compiled_Shader(bytes), nil, true
 }
 
-mark_used_expr :: proc(pg: ^Program, e: Expr_Index, stage: Stage) {
+mark_used_expr :: proc(pg: ^Program, e: Expr_Index, stage: Shader_Stage) {
 	if e == 0 {
 		return
 	}
@@ -360,6 +347,16 @@ mark_used_expr :: proc(pg: ^Program, e: Expr_Index, stage: Stage) {
 		mark_used_func(pg, ex.func, stage)
 	}
 
+	if ex.kind == .Index &&
+	   pg.exprs[ex.b].kind != .Literal &&
+	   pg.types[pg.exprs[ex.a].type].kind != .Vector {
+		root := pg.exprs[expr_root(pg, ex.a)]
+
+		if root.kind == .Var {
+			pg.vars[root.var].dynamic_index = true
+		}
+	}
+
 	mark_used_expr(pg, ex.a, stage)
 	mark_used_expr(pg, ex.b, stage)
 	mark_used_expr(pg, ex.c, stage)
@@ -369,7 +366,7 @@ mark_used_expr :: proc(pg: ^Program, e: Expr_Index, stage: Stage) {
 	}
 }
 
-mark_used_stmt :: proc(pg: ^Program, first: Stmt_Index, stage: Stage) {
+mark_used_stmt :: proc(pg: ^Program, first: Stmt_Index, stage: Shader_Stage) {
 	s := first
 
 	for s != 0 {
@@ -383,7 +380,7 @@ mark_used_stmt :: proc(pg: ^Program, first: Stmt_Index, stage: Stage) {
 	}
 }
 
-mark_used_func :: proc(pg: ^Program, fi: Func_Index, stage: Stage) {
+mark_used_func :: proc(pg: ^Program, fi: Func_Index, stage: Shader_Stage) {
 	if stage in pg.funcs[fi].used {
 		return
 	}

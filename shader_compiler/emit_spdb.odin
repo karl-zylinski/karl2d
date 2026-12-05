@@ -533,7 +533,7 @@ spdb_msf :: proc(streams: [][]u8, allocator: runtime.Allocator) -> []u8 {
 
 emit_spdb :: proc(
 	pg: ^Program,
-	stage: Stage,
+	stage: Shader_Stage,
 	shader: []u32,
 	body_start: int,
 	lines: []Spdb_Line,
