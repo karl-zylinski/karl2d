@@ -46,7 +46,7 @@ rdef_type :: proc(pg: ^Program, buf: ^[dynamic]u8, t: Type_Index) -> u32 {
 		base = 0
 		rows = 0
 		columns = 0
-		entries := make([][3]u32, len(ty.fields), pg.allocator)
+		entries := make([][3]u32, len(ty.fields), pg.temp_allocator)
 
 		for f, f_idx in ty.fields {
 			entries[f_idx] = { rdef_string(buf, f.name), rdef_type(pg, buf, f.type), u32(f.offset) }
@@ -78,7 +78,7 @@ emit_rdef :: proc(
 	constants_used: bool,
 	textures_used: bit_set[0..<32],
 ) -> []u8 {
-	buf := make([dynamic]u8, pg.allocator)
+	buf := make([dynamic]u8, pg.temp_allocator)
 	resize(&buf, 28)
 	binding_count := constants_used ? 1 : 0
 

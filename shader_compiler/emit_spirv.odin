@@ -191,7 +191,7 @@ spv_type :: proc(g: ^Spv, t: Type_Index) -> u32 {
 		spv_decorate(g, id, 6, u32(type_array_stride(pg, t)))
 
 	case .Struct:
-		members := make([]u32, len(ty.fields) + 1, pg.allocator)
+		members := make([]u32, len(ty.fields) + 1, pg.temp_allocator)
 
 		for f, f_idx in ty.fields {
 			members[f_idx + 1] = spv_type(g, f.type)
@@ -351,7 +351,7 @@ spv_line :: proc(g: ^Spv, pos: Pos) {
 
 spv_fn_type :: proc(g: ^Spv, f: Func) -> u32 {
 	pg := g.pg
-	words := make([]u32, len(f.params) + 1, pg.allocator)
+	words := make([]u32, len(f.params) + 1, pg.temp_allocator)
 	words[0] = spv_type(g, f.return_type)
 
 	for p, p_idx in f.params {
@@ -522,7 +522,7 @@ spv_stmts :: proc(g: ^Spv, first: Stmt_Index) {
 			selector := spv_expr(g, st.expr)
 			merge_label := spv_id(g)
 			default_label := merge_label
-			targets := make([dynamic]u32, pg.allocator)
+			targets := make([dynamic]u32, pg.temp_allocator)
 			label: u32
 			previous_was_label := false
 			each := st.first
@@ -655,28 +655,28 @@ emit_spirv :: proc(pg: ^Program, stage: Shader_Stage) -> []u8 {
 		pg = pg,
 		stage = stage,
 		next_id = 1,
-		type_ids = make([]u32, len(pg.types) + 64, pg.allocator),
-		var_ids = make([]u32, len(pg.vars), pg.allocator),
-		var_storage = make([]u32, len(pg.vars), pg.allocator),
-		var_member = make([]i32, len(pg.vars), pg.allocator),
-		func_ids = make([]u32, len(pg.funcs), pg.allocator),
-		stmt_labels = make([]u32, len(pg.stmts), pg.allocator),
-		file_ids = make([]u32, len(pg.files), pg.allocator),
+		type_ids = make([]u32, len(pg.types) + 64, pg.temp_allocator),
+		var_ids = make([]u32, len(pg.vars), pg.temp_allocator),
+		var_storage = make([]u32, len(pg.vars), pg.temp_allocator),
+		var_member = make([]i32, len(pg.vars), pg.temp_allocator),
+		func_ids = make([]u32, len(pg.funcs), pg.temp_allocator),
+		stmt_labels = make([]u32, len(pg.stmts), pg.temp_allocator),
+		file_ids = make([]u32, len(pg.files), pg.temp_allocator),
 	}
 
-	g.debug = make([dynamic]u32, pg.allocator)
-	g.annotations = make([dynamic]u32, pg.allocator)
-	g.globals = make([dynamic]u32, pg.allocator)
-	g.code = make([dynamic]u32, pg.allocator)
-	g.fn_vars = make([dynamic]u32, pg.allocator)
-	g.body = make([dynamic]u32, pg.allocator)
-	g.interface = make([dynamic]u32, pg.allocator)
-	g.ptr_types = make([dynamic]Spv_Ptr_Type, pg.allocator)
-	g.consts = make([dynamic]Spv_Const, pg.allocator)
-	g.composite_consts = make([dynamic]Spv_Const, pg.allocator)
-	g.fn_types = make([dynamic]Spv_Fn_Type, pg.allocator)
-	g.loop_merges = make([dynamic]u32, pg.allocator)
-	g.loop_continues = make([dynamic]u32, pg.allocator)
+	g.debug = make([dynamic]u32, pg.temp_allocator)
+	g.annotations = make([dynamic]u32, pg.temp_allocator)
+	g.globals = make([dynamic]u32, pg.temp_allocator)
+	g.code = make([dynamic]u32, pg.temp_allocator)
+	g.fn_vars = make([dynamic]u32, pg.temp_allocator)
+	g.body = make([dynamic]u32, pg.temp_allocator)
+	g.interface = make([dynamic]u32, pg.temp_allocator)
+	g.ptr_types = make([dynamic]Spv_Ptr_Type, pg.temp_allocator)
+	g.consts = make([dynamic]Spv_Const, pg.temp_allocator)
+	g.composite_consts = make([dynamic]Spv_Const, pg.temp_allocator)
+	g.fn_types = make([dynamic]Spv_Fn_Type, pg.temp_allocator)
+	g.loop_merges = make([dynamic]u32, pg.temp_allocator)
+	g.loop_continues = make([dynamic]u32, pg.temp_allocator)
 	g.ext_glsl = spv_id(g)
 
 	for f, f_idx in pg.files {
@@ -702,7 +702,7 @@ emit_spirv :: proc(pg: ^Program, stage: Shader_Stage) -> []u8 {
 	}
 
 	if constants_used {
-		members := make([]u32, len(pg.uniforms) + 1, pg.allocator)
+		members := make([]u32, len(pg.uniforms) + 1, pg.temp_allocator)
 
 		for u, u_idx in pg.uniforms {
 			members[u_idx + 1] = spv_type(g, spv_uniform_type(g, pg.vars[u].type))
@@ -832,7 +832,7 @@ emit_spirv :: proc(pg: ^Program, stage: Shader_Stage) -> []u8 {
 		[dynamic]u32,
 		0,
 		64 + len(g.debug) + len(g.annotations) + len(g.globals) + len(g.code),
-		pg.allocator,
+		pg.temp_allocator,
 	)
 	append(&out, 0x07230203, 0x00010000, 0, g.next_id, 0)
 	spv_op(&out, 17, 1)

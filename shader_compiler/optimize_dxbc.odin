@@ -64,7 +64,7 @@ DXO_Class :: enum u8 {
 }
 
 DXO :: struct {
-	allocator: runtime.Allocator,
+	temp_allocator: runtime.Allocator,
 	ins: [dynamic]DXO_Ins,
 	args: [dynamic]int,
 	ops: [dynamic]DXO_Operand,
@@ -425,10 +425,10 @@ dxo_clean_flow :: proc(o: ^DXO) -> bool {
 
 dxo_structure :: proc(o: ^DXO) -> bool {
 	n := len(o.ins)
-	o.end_at = make([]int, n, o.allocator)
-	o.else_at = make([]int, n, o.allocator)
-	o.owner = make([]int, n, o.allocator)
-	stack := make([dynamic]int, o.allocator)
+	o.end_at = make([]int, n, o.temp_allocator)
+	o.else_at = make([]int, n, o.temp_allocator)
+	o.owner = make([]int, n, o.temp_allocator)
+	stack := make([dynamic]int, o.temp_allocator)
 
 	for i in 0..<n {
 		o.end_at[i] = -1
@@ -515,8 +515,8 @@ dxo_structure :: proc(o: ^DXO) -> bool {
 		return false
 	}
 
-	o.succ_start = make([]int, n + 1, o.allocator)
-	o.succ = make([dynamic]int, 0, n * 2 + 8, o.allocator)
+	o.succ_start = make([]int, n + 1, o.temp_allocator)
+	o.succ = make([dynamic]int, 0, n * 2 + 8, o.temp_allocator)
 
 	for i in 0..<n {
 		o.succ_start[i] = len(o.succ)
@@ -581,7 +581,7 @@ dxo_successors :: proc(o: ^DXO, i: int, out: ^[dynamic]int) {
 dxo_definitions :: proc(o: ^DXO) {
 	n := len(o.ins)
 	w := o.words
-	o.defined_in = make([]u64, n * w, o.allocator)
+	o.defined_in = make([]u64, n * w, o.temp_allocator)
 
 	for {
 		changed := false
@@ -612,12 +612,12 @@ dxo_definitions :: proc(o: ^DXO) {
 dxo_liveness :: proc(o: ^DXO) {
 	n := len(o.ins)
 	w := o.words
-	reads := make([]u64, n * w, o.allocator)
-	kills := make([]u64, n * w, o.allocator)
+	reads := make([]u64, n * w, o.temp_allocator)
+	kills := make([]u64, n * w, o.temp_allocator)
 	o.reads = reads
 	o.kills = kills
-	o.live_in = make([]u64, n * w, o.allocator)
-	o.live_out = make([]u64, n * w, o.allocator)
+	o.live_in = make([]u64, n * w, o.temp_allocator)
+	o.live_out = make([]u64, n * w, o.temp_allocator)
 
 	for ins, i in o.ins {
 		if !ins.removed {
@@ -826,10 +826,10 @@ dxo_coalesce_safe :: proc(
 dxo_coalesce :: proc(o: ^DXO) -> bool {
 	w := o.words
 	changed := false
-	touched_temps := make([]bool, o.temps, o.allocator)
+	touched_temps := make([]bool, o.temps, o.temp_allocator)
 	touched_outputs: u64
 	touched_arrays: u64
-	writers := make([dynamic][2]int, o.allocator)
+	writers := make([dynamic][2]int, o.temp_allocator)
 
 	for q in 0..<len(o.ins) {
 		qi := o.ins[q]
@@ -1644,8 +1644,8 @@ dxo_propagate_copies :: proc(o: ^DXO) -> bool {
 		has_else: bool,
 	}
 
-	table := make([dynamic]DXO_Copy, o.allocator)
-	frames := make([dynamic]Frame, o.allocator)
+	table := make([dynamic]DXO_Copy, o.temp_allocator)
+	frames := make([dynamic]Frame, o.temp_allocator)
 	changed := false
 	w := o.words
 
@@ -1660,11 +1660,11 @@ dxo_propagate_copies :: proc(o: ^DXO) -> bool {
 
 		switch ins.opcode & 0x7ff {
 		case DX_IF:
-			append(&frames, Frame { at_if = slice.clone(table[:], o.allocator) })
+			append(&frames, Frame { at_if = slice.clone(table[:], o.temp_allocator) })
 
 		case DX_ELSE:
 			top := &frames[len(frames) - 1]
-			top.then_end = slice.clone(table[:], o.allocator)
+			top.then_end = slice.clone(table[:], o.temp_allocator)
 			top.has_else = true
 			clear(&table)
 			append(&table, ..top.at_if)
@@ -1807,10 +1807,10 @@ dxo_split :: proc(o: ^DXO) {
 
 	slots := o.temps * 4
 	w := o.words
-	parent := make([dynamic]int, slots, slots + len(o.ops), o.allocator)
-	state := make([]int, slots, o.allocator)
-	node_of := make([]int, len(o.ops), o.allocator)
-	frames := make([dynamic]Frame, o.allocator)
+	parent := make([dynamic]int, slots, slots + len(o.ops), o.temp_allocator)
+	state := make([]int, slots, o.temp_allocator)
+	node_of := make([]int, len(o.ops), o.temp_allocator)
+	frames := make([dynamic]Frame, o.temp_allocator)
 	reachable := true
 
 	for i in 0..<slots {
@@ -1881,21 +1881,21 @@ dxo_split :: proc(o: ^DXO) {
 		case DX_IF, DX_LOOP:
 			append(&frames, Frame {
 				header = i,
-				saved = slice.clone(state, o.allocator),
+				saved = slice.clone(state, o.temp_allocator),
 				saved_reachable = reachable,
 			})
 
 		case DX_SWITCH:
 			append(&frames, Frame {
 				header = i,
-				saved = slice.clone(state, o.allocator),
+				saved = slice.clone(state, o.temp_allocator),
 				saved_reachable = reachable,
 			})
 			reachable = false
 
 		case DX_ELSE:
 			top := &frames[len(frames) - 1]
-			top.then_end = slice.clone(state, o.allocator)
+			top.then_end = slice.clone(state, o.temp_allocator)
 			top.then_reachable = reachable
 			top.has_else = true
 			copy(state, top.saved)
@@ -1916,14 +1916,14 @@ dxo_split :: proc(o: ^DXO) {
 
 		case DX_BREAK:
 			if reachable {
-				append(&owner.breaks, slice.clone(state, o.allocator))
+				append(&owner.breaks, slice.clone(state, o.temp_allocator))
 			}
 
 			reachable = false
 
 		case DX_BREAKC:
 			if reachable {
-				append(&owner.breaks, slice.clone(state, o.allocator))
+				append(&owner.breaks, slice.clone(state, o.temp_allocator))
 			}
 
 		case DX_RET:
@@ -1963,7 +1963,7 @@ dxo_split :: proc(o: ^DXO) {
 		}
 	}
 
-	remap := make([]int, len(parent), o.allocator)
+	remap := make([]int, len(parent), o.temp_allocator)
 	slice.fill(remap, -1)
 	count := 0
 
@@ -2541,8 +2541,8 @@ dxo_cse_match :: proc(
 }
 
 dxo_cse :: proc(o: ^DXO) -> bool {
-	avail := make([dynamic]DXO_Avail, o.allocator)
-	version := make([]u32, o.temps, o.allocator)
+	avail := make([dynamic]DXO_Avail, o.temp_allocator)
+	version := make([]u32, o.temps, o.temp_allocator)
 	changed := false
 
 	for &ins, i in o.ins {
@@ -2616,8 +2616,8 @@ dxo_merge_color :: proc(o: ^DXO, pack: bool) -> (merged: bool) {
 	count := o.temps
 	w := o.words
 	row := (count + 63) / 64
-	adjacent := make([]u64, count * row, o.allocator)
-	parent := make([]int, count, o.allocator)
+	adjacent := make([]u64, count * row, o.temp_allocator)
+	parent := make([]int, count, o.temp_allocator)
 
 	for v in 0..<count {
 		parent[v] = v
@@ -2710,8 +2710,8 @@ dxo_merge_color :: proc(o: ^DXO, pack: bool) -> (merged: bool) {
 		merged = true
 	}
 
-	color := make([]int, count, o.allocator)
-	taken := make([]u64, row, o.allocator)
+	color := make([]int, count, o.temp_allocator)
+	taken := make([]u64, row, o.temp_allocator)
 	colors := 0
 	slice.fill(color, -1)
 
@@ -2788,7 +2788,7 @@ dxo_merge_color :: proc(o: ^DXO, pack: bool) -> (merged: bool) {
 dxo_remap_set :: proc(o: ^DXO, set: []u64, old_words: int, color: []int) -> []u64 {
 	n := len(o.ins)
 	w := o.words
-	out := make([]u64, n * w, o.allocator)
+	out := make([]u64, n * w, o.temp_allocator)
 
 	for i in 0..<n {
 		for k in 0..<old_words {
@@ -2868,13 +2868,13 @@ dxo_prepare :: proc(o: ^DXO) -> bool {
 dx_optimize :: proc(g: ^Dx) {
 	pg := g.pg
 	o := DXO {
-		allocator = pg.allocator,
+		temp_allocator = pg.temp_allocator,
 		temps = int(g.max_temps),
 	}
 	o.words = max(1, (o.temps * 4 + 63) / 64)
-	o.ins = make([dynamic]DXO_Ins, 0, len(g.code) / 4 + 8, pg.allocator)
-	o.args = make([dynamic]int, 0, len(g.code) / 2 + 8, pg.allocator)
-	o.ops = make([dynamic]DXO_Operand, 0, len(g.code) / 2 + 8, pg.allocator)
+	o.ins = make([dynamic]DXO_Ins, 0, len(g.code) / 4 + 8, pg.temp_allocator)
+	o.args = make([dynamic]int, 0, len(g.code) / 2 + 8, pg.temp_allocator)
+	o.ops = make([dynamic]DXO_Operand, 0, len(g.code) / 2 + 8, pg.temp_allocator)
 	at := 0
 
 	for at < len(g.code) {
@@ -2984,7 +2984,7 @@ dx_optimize :: proc(g: ^Dx) {
 
 	dxo_merge_color(&o, true)
 
-	code := make([dynamic]u32, 0, len(g.code), pg.allocator)
+	code := make([dynamic]u32, 0, len(g.code), pg.temp_allocator)
 
 	for ins in o.ins {
 		start := len(code)

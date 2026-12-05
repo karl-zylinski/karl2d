@@ -632,7 +632,7 @@ emit_glsl :: proc(pg: ^Program, stage: Shader_Stage, es: bool) -> []u8 {
 		line = 1,
 	}
 
-	strings.builder_init(&g.b, 0, 4096, pg.allocator)
+	strings.builder_init(&g.b, 0, 4096, pg.temp_allocator)
 
 	if es {
 		glsl_line(&g, "#version 300 es")

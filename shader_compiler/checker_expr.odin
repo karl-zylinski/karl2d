@@ -1610,7 +1610,7 @@ check_call :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 	}
 
 	if found_name {
-		given := strings.builder_make(pg.allocator)
+		given := strings.builder_make(pg.temp_allocator)
 
 		for i in 0..<count {
 			if i > 0 {

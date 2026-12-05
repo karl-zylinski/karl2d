@@ -166,7 +166,7 @@ Decl :: struct {
 }
 
 Program :: struct {
-	allocator: runtime.Allocator,
+	temp_allocator: runtime.Allocator,
 	files: []Source_File,
 	types: [dynamic]Type,
 	exprs: [dynamic]Expr,
@@ -187,6 +187,8 @@ Program :: struct {
 	constants_size: int,
 }
 
+// The link between an output of the vertex stage and the input of a fragment stage (a "varying" in
+// old GLSL terms)
 Stage_Link :: struct {
 	vertex_var: Var_Index,
 	fragment_var: Var_Index,
@@ -267,7 +269,7 @@ _compile :: proc(
 	token_count := len(vertex_tokens) + len(fragment_tokens)
 
 	pg := Program {
-		allocator = temp_allocator,
+		temp_allocator = temp_allocator,
 		files = files[:],
 		types = make([dynamic]Type, temp_allocator),
 		exprs = make([dynamic]Expr, 1, token_count * 3 / 4 + 64, temp_allocator),

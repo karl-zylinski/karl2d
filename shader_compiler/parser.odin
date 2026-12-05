@@ -168,7 +168,7 @@ Parser :: struct {
 parse :: proc(
 	tokens: []Token,
 	files: []Source_File,
-	allocator: runtime.Allocator,
+	temp_allocator: runtime.Allocator,
 	errors: ^[dynamic]Compile_Error,
 ) -> (Ast, bool) {
 	token_count := len(tokens)
@@ -176,14 +176,14 @@ parse :: proc(
 	parser := Parser {
 		ast = {
 			root_file = tokens[token_count - 1].file,
-			items = make([dynamic]Ast_Item, 0, token_count / 16 + 16, allocator),
-			exprs = make([dynamic]Ast_Expr, 1, token_count / 2 + 32, allocator),
-			expr_args = make([dynamic]Ast_Expr_Index, 0, token_count / 4 + 16, allocator),
-			stmts = make([dynamic]Ast_Stmt, 1, token_count / 5 + 32, allocator),
-			vars = make([dynamic]Ast_Var, 0, token_count / 8 + 32, allocator),
-			structs = make([dynamic]Ast_Struct, allocator),
-			uniform_blocks = make([dynamic]Ast_Uniform_Block, allocator),
-			funcs = make([dynamic]Ast_Func, 0, token_count / 24 + 16, allocator),
+			items = make([dynamic]Ast_Item, 0, token_count / 16 + 16, temp_allocator),
+			exprs = make([dynamic]Ast_Expr, 1, token_count / 2 + 32, temp_allocator),
+			expr_args = make([dynamic]Ast_Expr_Index, 0, token_count / 4 + 16, temp_allocator),
+			stmts = make([dynamic]Ast_Stmt, 1, token_count / 5 + 32, temp_allocator),
+			vars = make([dynamic]Ast_Var, 0, token_count / 8 + 32, temp_allocator),
+			structs = make([dynamic]Ast_Struct, temp_allocator),
+			uniform_blocks = make([dynamic]Ast_Uniform_Block, temp_allocator),
+			funcs = make([dynamic]Ast_Func, 0, token_count / 24 + 16, temp_allocator),
 		},
 		files = files,
 		errors = errors,

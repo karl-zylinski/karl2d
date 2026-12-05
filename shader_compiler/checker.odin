@@ -72,11 +72,11 @@ check :: proc(
 	checker := Checker {
 		pg = pg,
 		errors = errors,
-		symbols = make([dynamic]Symbol, pg.allocator),
-		refs = make([dynamic]Ref, pg.allocator),
-		func_refs = make([dynamic]Ref_Range, pg.allocator),
-		var_refs = make([dynamic]Ref_Range, pg.allocator),
-		scope_marks = make([dynamic]int, pg.allocator),
+		symbols = make([dynamic]Symbol, pg.temp_allocator),
+		refs = make([dynamic]Ref, pg.temp_allocator),
+		func_refs = make([dynamic]Ref_Range, pg.temp_allocator),
+		var_refs = make([dynamic]Ref_Range, pg.temp_allocator),
+		scope_marks = make([dynamic]int, pg.temp_allocator),
 	}
 
 	ch := &checker
@@ -370,7 +370,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 		return
 	}
 
-	fields := make([dynamic]Field, pg.allocator)
+	fields := make([dynamic]Field, pg.temp_allocator)
 
 	for i in 0..<s.fields_count {
 		field := ch.ast.vars[s.fields_start + i]
@@ -434,7 +434,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 			"karl2d_local_%d_%s",
 			int(type),
 			name.text,
-			allocator = pg.allocator,
+			allocator = pg.temp_allocator,
 		)
 	}
 }
@@ -535,8 +535,8 @@ declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index
 check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 	pg := ch.pg
 	location := check_location(ch, b.q)
-	fields := make([dynamic]Field, pg.allocator)
-	names := make([dynamic]Token, pg.allocator)
+	fields := make([dynamic]Field, pg.temp_allocator)
+	names := make([dynamic]Token, pg.temp_allocator)
 
 	for i in 0..<b.members_count {
 		member := ch.ast.vars[b.members_start + i]
@@ -786,7 +786,7 @@ declare_global :: proc(
 		if init != 0 && !is_sampler {
 			size, _ := type_std140_layout(pg, type)
 
-			if !const_default_bytes(pg, v, make([]u8, size, pg.allocator)) {
+			if !const_default_bytes(pg, v, make([]u8, size, pg.temp_allocator)) {
 				check_error(
 					ch,
 					name.pos,
@@ -1023,7 +1023,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		return
 	}
 
-	params := make([dynamic]Var_Index, pg.allocator)
+	params := make([dynamic]Var_Index, pg.temp_allocator)
 	push_scope(ch)
 
 	for i in 0..<f.params_count {
@@ -1521,7 +1521,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 	ch.switch_depth += 1
 	first := Stmt_Index(0)
 	last := Stmt_Index(0)
-	values := make([dynamic]i64, pg.allocator)
+	values := make([dynamic]i64, pg.temp_allocator)
 
 	for c := st.first; c != 0; c = ch.ast.stmts[c].next {
 		label := ch.ast.stmts[c]
@@ -1675,9 +1675,9 @@ check_reachable_func :: proc(
 
 check_whole_program :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16) {
 	pg := ch.pg
-	ch.reached_funcs = make([]bit_set[Shader_Stage], len(pg.funcs), pg.allocator)
-	ch.visiting_funcs = make([]bit_set[Shader_Stage], len(pg.funcs), pg.allocator)
-	ch.reached_inits = make([]bit_set[Shader_Stage], len(pg.vars), pg.allocator)
+	ch.reached_funcs = make([]bit_set[Shader_Stage], len(pg.funcs), pg.temp_allocator)
+	ch.visiting_funcs = make([]bit_set[Shader_Stage], len(pg.funcs), pg.temp_allocator)
+	ch.reached_inits = make([]bit_set[Shader_Stage], len(pg.vars), pg.temp_allocator)
 	resize(&ch.func_refs, len(pg.funcs))
 	resize(&ch.var_refs, len(pg.vars))
 

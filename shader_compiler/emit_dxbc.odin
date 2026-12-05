@@ -1042,8 +1042,8 @@ dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	}
 
 	mark := g.top
-	storage := make([]Dx_Value, len(args), pg.allocator)
-	targets := make([]Dx_Value, len(args), pg.allocator)
+	storage := make([]Dx_Value, len(args), pg.temp_allocator)
+	targets := make([]Dx_Value, len(args), pg.temp_allocator)
 
 	for arg, arg_idx in args {
 		param := pg.vars[f.params[arg_idx]]
@@ -1229,21 +1229,21 @@ emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -
 	g := &Dx {
 		pg = pg,
 		stage = stage,
-		var_values = make([]Dx_Value, len(pg.vars), pg.allocator),
+		var_values = make([]Dx_Value, len(pg.vars), pg.temp_allocator),
 	}
 
-	g.code = make([dynamic]u32, pg.allocator)
-	g.indexables = make([dynamic]u32, pg.allocator)
-	g.frames = make([dynamic]Dx_Frame, pg.allocator)
-	g.loops = make([dynamic]Stmt_Index, pg.allocator)
-	g.markers = make([dynamic]Dx_Marker, pg.allocator)
-	g.locals = make([dynamic]Dx_Local, pg.allocator)
+	g.code = make([dynamic]u32, pg.temp_allocator)
+	g.indexables = make([dynamic]u32, pg.temp_allocator)
+	g.frames = make([dynamic]Dx_Frame, pg.temp_allocator)
+	g.loops = make([dynamic]Stmt_Index, pg.temp_allocator)
+	g.markers = make([dynamic]Dx_Marker, pg.temp_allocator)
+	g.locals = make([dynamic]Dx_Local, pg.temp_allocator)
 	main_func := pg.funcs[pg.main_funcs[stage]]
 	append(&g.markers, Dx_Marker { 0, main_func.pos })
 	g.mark_file = main_func.file
 	g.mark_line = main_func.line
-	inputs := make([dynamic]Dx_Signature_Element, pg.allocator)
-	outputs := make([dynamic]Dx_Signature_Element, pg.allocator)
+	inputs := make([dynamic]Dx_Signature_Element, pg.temp_allocator)
+	outputs := make([dynamic]Dx_Signature_Element, pg.temp_allocator)
 	link_base := u32(1)
 	vertex_id_register := u32(len(pg.inputs))
 	instance_id_register := u32(len(pg.inputs) + 1)
@@ -1379,7 +1379,7 @@ emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -
 		dx_optimize(g)
 	}
 
-	shader := make([dynamic]u32, 0, len(g.code) + 128, pg.allocator)
+	shader := make([dynamic]u32, 0, len(g.code) + 128, pg.temp_allocator)
 	append(&shader, stage == .Vertex ? 0x00010040 : 0x00000040, 0)
 
 	if g.constants_used {
@@ -1584,17 +1584,17 @@ emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -
 
 	chunks := [5]Dxbc_Chunk {
 		{ "RDEF", emit_rdef(pg, stage, g.constants_used, g.textures_used) },
-		{ "ISGN", dx_signature(inputs[:], pg.allocator) },
-		{ "OSGN", dx_signature(outputs[:], pg.allocator) },
+		{ "ISGN", dx_signature(inputs[:], pg.temp_allocator) },
+		{ "OSGN", dx_signature(outputs[:], pg.temp_allocator) },
 		{ "SHDR", slice.to_bytes(shader[:]) },
 		{},
 	}
 
 	if !options.debug_info {
-		return dxbc_build_container(chunks[:4], pg.allocator)
+		return dxbc_build_container(chunks[:4], pg.temp_allocator)
 	}
 
-	lines := make([dynamic]Spdb_Line, 0, len(g.code) / 4, pg.allocator)
+	lines := make([dynamic]Spdb_Line, 0, len(g.code) / 4, pg.temp_allocator)
 	marker := 0
 	at := 0
 
@@ -1610,7 +1610,7 @@ emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -
 		at += int(g.code[at] >> 24 & 0x7f)
 	}
 
-	locals := make([dynamic]Spdb_Local, 0, len(g.locals), pg.allocator)
+	locals := make([dynamic]Spdb_Local, 0, len(g.locals), pg.temp_allocator)
 
 	for l in g.locals {
 		end := l.end == -1 ? len(g.code) : l.end
@@ -1630,5 +1630,5 @@ emit_dxbc :: proc(pg: ^Program, stage: Shader_Stage, options: Compile_Options) -
 	}
 
 	chunks[4] = { "SPDB", emit_spdb(pg, stage, shader[:], body_start, lines[:], locals[:]) }
-	return dxbc_build_container(chunks[:], pg.allocator)
+	return dxbc_build_container(chunks[:], pg.temp_allocator)
 }

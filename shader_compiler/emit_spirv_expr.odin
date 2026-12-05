@@ -475,7 +475,7 @@ spv_construct_expr :: proc(g: ^Spv, ex: Expr) -> u32 {
 	first := pg.types[first_type]
 
 	if ty.kind == .Struct || ty.kind == .Array {
-		parts := make([]u32, len(args), pg.allocator)
+		parts := make([]u32, len(args), pg.temp_allocator)
 
 		for a, a_idx in args {
 			parts[a_idx] = spv_expr(g, a)
@@ -915,8 +915,8 @@ spv_expr :: proc(g: ^Spv, e: Expr_Index) -> u32 {
 	case .Call:
 		f := pg.funcs[ex.func]
 		args := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
-		words := make([]u32, len(args) + 1, pg.allocator)
-		lvalues := make([]Spv_Lvalue, len(args), pg.allocator)
+		words := make([]u32, len(args) + 1, pg.temp_allocator)
+		lvalues := make([]Spv_Lvalue, len(args), pg.temp_allocator)
 
 		for arg, arg_idx in args {
 			param := pg.vars[f.params[arg_idx]]

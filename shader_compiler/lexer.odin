@@ -106,7 +106,7 @@ Macro :: struct {
 }
 
 Lexer :: struct {
-	allocator: runtime.Allocator,
+	temp_allocator: runtime.Allocator,
 	errors: ^[dynamic]Compile_Error,
 	load_include: Load_Include_Proc,
 	stage: Shader_Stage,
@@ -123,18 +123,18 @@ lex :: proc(
 	filename: string,
 	stage: Shader_Stage,
 	load_include: Load_Include_Proc,
-	allocator: runtime.Allocator,
+	temp_allocator: runtime.Allocator,
 	errors: ^[dynamic]Compile_Error,
 ) -> ([]Token, bool) {
 	l := Lexer {
-		allocator = allocator,
+		temp_allocator = temp_allocator,
 		errors = errors,
 		load_include = load_include,
 		stage = stage,
 		files = files,
-		included = make([dynamic]int, allocator),
-		macros = make([dynamic]Macro, allocator),
-		tokens = make([dynamic]Token, 0, len(source) / 2 + 16, allocator),
+		included = make([dynamic]int, temp_allocator),
+		macros = make([dynamic]Macro, temp_allocator),
+		tokens = make([dynamic]Token, 0, len(source) / 2 + 16, temp_allocator),
 	}
 
 	append(files, Source_File { name = filename, source = source })
@@ -178,8 +178,8 @@ substitute_macro :: proc(
 	condition_start: int,
 	nesting: int,
 ) -> ([]Token, []bool) {
-	arg_starts := make([dynamic]int, l.allocator)
-	arg_ends := make([dynamic]int, l.allocator)
+	arg_starts := make([dynamic]int, l.temp_allocator)
+	arg_ends := make([dynamic]int, l.temp_allocator)
 	depth := 0
 	start := 0
 
@@ -212,7 +212,7 @@ substitute_macro :: proc(
 		return nil, nil
 	}
 
-	expanded_args := make([][]Token, len(arg_starts), l.allocator)
+	expanded_args := make([][]Token, len(arg_starts), l.temp_allocator)
 
 	for &expanded, arg_idx in expanded_args {
 		mark := len(l.tokens)
@@ -225,7 +225,7 @@ substitute_macro :: proc(
 			condition_start == -1 ? -1 : mark,
 			nesting + 1,
 		)
-		expanded = slice.clone(l.tokens[mark:], l.allocator)
+		expanded = slice.clone(l.tokens[mark:], l.temp_allocator)
 		resize(&l.tokens, mark)
 
 		if l.failed {
@@ -233,8 +233,8 @@ substitute_macro :: proc(
 		}
 	}
 
-	result := make([dynamic]Token, 0, len(macro.body) + len(args), l.allocator)
-	verbatim := make([dynamic]bool, 0, len(macro.body) + len(args), l.allocator)
+	result := make([dynamic]Token, 0, len(macro.body) + len(args), l.temp_allocator)
+	verbatim := make([dynamic]bool, 0, len(macro.body) + len(args), l.temp_allocator)
 
 	for t in macro.body {
 		param := -1
@@ -504,7 +504,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 	i := 0
 	n := len(src)
 	line_has_token := false
-	active := make([dynamic]string, l.allocator)
+	active := make([dynamic]string, l.temp_allocator)
 	call_start := -1
 	call_depth := 0
 	define_macro := -1
@@ -528,7 +528,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 			line_has_token = false
 
 			if define_macro != -1 {
-				l.macros[define_macro].body = slice.clone(l.tokens[define_start:], l.allocator)
+				l.macros[define_macro].body = slice.clone(l.tokens[define_start:], l.temp_allocator)
 				l.macros[define_macro].ready = true
 				resize(&l.tokens, define_start)
 				define_macro = -1
@@ -706,7 +706,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 
 				if i < n && src[i] == '(' {
 					macro.is_function = true
-					params := make([dynamic]string, l.allocator)
+					params := make([dynamic]string, l.temp_allocator)
 					i += 1
 
 					for i < n && src[i] != ')' && src[i] != '\n' {
@@ -1171,7 +1171,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 			continue
 		}
 
-		call := slice.clone(l.tokens[call_start:], l.allocator)
+		call := slice.clone(l.tokens[call_start:], l.temp_allocator)
 		resize(&l.tokens, call_start)
 		call_start = -1
 		expand_tokens(l, call, nil, call[0], &active, condition_start, 0)
@@ -1191,10 +1191,10 @@ lex_include :: proc(l: ^Lexer, from_file: int, line: i32, path: string) {
 	joined := path
 
 	if dir_end >= 0 {
-		joined = strings.concatenate({ from_name[:dir_end + 1], path }, l.allocator)
+		joined = strings.concatenate({ from_name[:dir_end + 1], path }, l.temp_allocator)
 	}
 
-	parts := make([dynamic]string, l.allocator)
+	parts := make([dynamic]string, l.temp_allocator)
 	part_start := 0
 
 	for i in 0..=len(joined) {
@@ -1220,7 +1220,7 @@ lex_include :: proc(l: ^Lexer, from_file: int, line: i32, path: string) {
 		append(&parts, part)
 	}
 
-	full_path := strings.join(parts[:], "/", l.allocator)
+	full_path := strings.join(parts[:], "/", l.temp_allocator)
 
 	for f_idx in l.included {
 		if l.files[f_idx].name == full_path {
@@ -1243,7 +1243,7 @@ lex_include :: proc(l: ^Lexer, from_file: int, line: i32, path: string) {
 		l.files[from_file].name,
 		l.files[l.included[0]].name,
 		l.stage,
-		l.allocator,
+		l.temp_allocator,
 	)
 
 	if !data_ok {

@@ -154,6 +154,9 @@ Texture_Info :: struct {
 //
 // `vertex_filename` and `fragment_filename` are also used for debug information, in for example
 // `Compile_Error` or in the shader's native debug info.
+//
+// `temp_allocator` is used for all intermediate data. Nothing allocated with it is freed by the
+// compiler, so it should be an arena that you free after the call.
 compile :: proc(
 	vertex_source: []u8,
 	vertex_filename: string,
