@@ -3,6 +3,10 @@ uniform float zero;
 
 const float PIXEL = 1.0 / 256.0;
 
+bool front_facing() {
+	return gl_FrontFacing;
+}
+
 bool near(float a, float b) {
 	return abs(a - b) < 0.00001;
 }
@@ -65,7 +69,7 @@ void main() {
 		float column = floor(fc.x / 64.0);
 		ok = column == 3.0 && mod(fc.x, 1.0) == 0.5;
 	} else if (cell == 12) {
-		ok = gl_FrontFacing || !gl_FrontFacing;
+		ok = gl_FrontFacing == front_facing() && (gl_FrontFacing ? 1 : 0) + (front_facing() ? 0 : 1) == 1;
 	} else if (cell == 13) {
 		ok = abs(fc.x / 256.0 - uv.x) < 0.0001 && abs(abs(fc.y / 256.0 - 0.5) - abs(uv.y - 0.5)) < 0.0001;
 	} else if (cell == 14) {

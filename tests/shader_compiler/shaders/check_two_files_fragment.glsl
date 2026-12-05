@@ -26,9 +26,9 @@ float helper(float x) {
 }
 
 void main() {
-	Info info = Info(vec2(1.0, 2.0), 3.0);
+	Info info = Info(vec2(1.0, 2.0 + fzero), 3.0);
 	Material copy = material;
-	bool ok = vertex_value == 1.0 && VALUE == 2.0 && vertex_info == 7.0 && helper(fzero + 2.0) == 20.0;
+	bool ok = vertex_value == 1.0 && VALUE == 2.0 && vertex_info == 7.0 && helper(fzero + 2.0) == 20.0 && include_square(fzero + 3.0) == 9.0;
 	ok = ok && info.pair.y + info.amount == 5.0 && copy.strength == 0.0 && copy.tint == vec4(0.0);
 
 #ifdef ONLY_IN_VERTEX

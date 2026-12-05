@@ -28,8 +28,9 @@ bool run_cell(int cell) {
 
 	if (cell == 0) {
 		vec4 a = vec4(2.0 + zero);
-		vec3 b = vec3(1, 2, 3);
-		vec2 c = vec2(true, false);
+		int i = int(one);
+		vec3 b = vec3(i, 2, 3);
+		vec2 c = vec2(one > 0.0, one < 0.0);
 		vec4 d = vec4(one, 2.0 * one, 3.0, 4);
 		return near(a, vec4(2.0, 2.0, 2.0, 2.0)) && near(b, vec3(1.0, 2.0, 3.0)) && near(c, vec2(1.0, 0.0)) && near(d, vec4(1.0, 2.0, 3.0, 4.0));
 	}
@@ -96,7 +97,7 @@ bool run_cell(int cell) {
 	if (cell == 6) {
 		vec3 a = vec3(1.0, 2.0, 3.0) * one;
 		vec3 b = vec3(4.0, 5.0, 6.0);
-		return near(a + b, vec3(5.0, 7.0, 9.0)) && near(a * b, vec3(4.0, 10.0, 18.0)) && near(b / a, vec3(4.0, 2.5, 2.0)) && near(b - a, vec3(3.0)) && near(-a, vec3(-1.0, -2.0, -3.0)) && near(+a, a);
+		return near(a + b, vec3(5.0, 7.0, 9.0)) && near(a * b, vec3(4.0, 10.0, 18.0)) && near(b / a, vec3(4.0, 2.5, 2.0)) && near(b - a, vec3(3.0)) && near(-a, vec3(-1.0, -2.0, -3.0)) && near(+(-a), vec3(-1.0, -2.0, -3.0));
 	}
 
 	if (cell == 7) {
@@ -153,10 +154,10 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 12) {
-		ivec2 i2 = ivec2(1, 2);
-		uvec2 u2 = uvec2(3u, 4u);
+		ivec2 i2 = ivec2(1, 2) * int(one);
+		uvec2 u2 = uvec2(3u, 4u) * uint(one);
 		vec4 a = vec4(i2, u2);
-		vec3 b = vec3(ivec3(-1, 0, 1));
+		vec3 b = vec3(ivec3(-1, 0, 1) * int(one));
 		ivec3 c = ivec3(vec3(2.9, -2.9, 0.1) * one);
 		uvec2 d = uvec2(vec2(3.7, 1.2) * one);
 		bvec3 e = bvec3(vec3(0.0, 1.0, -2.0) * one);

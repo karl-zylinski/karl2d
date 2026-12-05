@@ -2,106 +2,416 @@
 #+private package
 package karl2d_shader_compiler
 
-import "core:fmt"
-import "core:strings"
+import "base:runtime"
+import "core:strconv"
 
-MAX_TEXTURES :: 16
+MAX_CALL_ARGS :: 64
 
-Qualifiers :: struct {
+Ast_Expr_Index :: distinct i32
+Ast_Stmt_Index :: distinct i32
+
+Ast_Expr_Kind :: enum u8 {
+	None,
+	Int_Literal,
+	Uint_Literal,
+	Float_Literal,
+	Bool_Literal,
+	Name,
+	Call,
+	Array_Construct,
+	Unary,
+	Postfix,
+	Binary,
+	Assign,
+	Ternary,
+	Comma,
+	Index,
+	Field,
+	Length,
+}
+
+Ast_Expr :: struct {
+	kind: Ast_Expr_Kind,
+	tok: Token,
+	a: Ast_Expr_Index,
+	b: Ast_Expr_Index,
+	c: Ast_Expr_Index,
+	args_start: i32,
+	args_count: i32,
+	unsized: bool,
+	depth: u16,
+	ival: i64,
+	fval: f64,
+}
+
+Ast_Stmt_Kind :: enum u8 {
+	None,
+	Block,
+	Var,
+	Expr,
+	If,
+	For,
+	While,
+	Do_While,
+	Return,
+	Break,
+	Continue,
+	Discard,
+	Switch,
+	Case,
+	Default,
+	Struct,
+}
+
+Ast_Stmt :: struct {
+	kind: Ast_Stmt_Kind,
+	tok: Token,
+	next: Ast_Stmt_Index,
+	first: Ast_Stmt_Index,
+	body: Ast_Stmt_Index,
+	else_body: Ast_Stmt_Index,
+	expr: Ast_Expr_Index,
+	post: Ast_Expr_Index,
+	index: i32,
+	new_scope: bool,
+}
+
+Ast_Qualifiers :: struct {
 	is_const: bool,
 	is_uniform: bool,
 	is_in: bool,
 	is_out: bool,
 	is_inout: bool,
 	interpolation: Interpolation,
-	location: i32,
+	location: Ast_Expr_Index,
 }
 
-new_stmt :: proc(c: ^Compiler, s: Stmt) -> Stmt_Index {
-	append(&c.stmts, s)
-	return Stmt_Index(len(c.stmts) - 1)
+Ast_Type :: struct {
+	name: Token,
+	size: Ast_Expr_Index,
 }
 
-push_scope :: proc(c: ^Compiler) {
-	append(&c.scope_marks, len(c.scope))
+Ast_Array_Suffix :: struct {
+	tok: Token,
+	unsized: bool,
+	size: Ast_Expr_Index,
 }
 
-pop_scope :: proc(c: ^Compiler) {
-	if c.visible_local_structs > 0 {
-		depth := i32(len(c.scope_marks))
+Ast_Var :: struct {
+	q: Ast_Qualifiers,
+	type: Ast_Type,
+	name: Token,
+	suffix: Ast_Array_Suffix,
+	init: Ast_Expr_Index,
+}
 
-		for &t in c.types {
-			if t.scope_depth == depth && !t.hidden {
-				t.hidden = true
-				c.visible_local_structs -= 1
+Ast_Struct :: struct {
+	name: Token,
+	fields_start: i32,
+	fields_count: i32,
+}
+
+Ast_Uniform_Block :: struct {
+	q: Ast_Qualifiers,
+	name: Token,
+	members_start: i32,
+	members_count: i32,
+	has_instance: bool,
+	instance: Token,
+}
+
+Ast_Func :: struct {
+	return_type: Ast_Type,
+	name: Token,
+	params_start: i32,
+	params_count: i32,
+	has_body: bool,
+	body: Ast_Stmt_Index,
+}
+
+Ast_Item_Kind :: enum u8 {
+	Struct,
+	Uniform_Block,
+	Var,
+	Func,
+}
+
+Ast_Item :: struct {
+	kind: Ast_Item_Kind,
+	index: i32,
+}
+
+Ast :: struct {
+	root_file: u16,
+	items: [dynamic]Ast_Item,
+	exprs: [dynamic]Ast_Expr,
+	expr_args: [dynamic]Ast_Expr_Index,
+	stmts: [dynamic]Ast_Stmt,
+	vars: [dynamic]Ast_Var,
+	structs: [dynamic]Ast_Struct,
+	uniform_blocks: [dynamic]Ast_Uniform_Block,
+	funcs: [dynamic]Ast_Func,
+}
+
+Parser :: struct {
+	ast: Ast,
+	files: []Source_File,
+	errors: ^[dynamic]Compile_Error,
+	tokens: []Token,
+	tok: int,
+	nesting: int,
+	failed: bool,
+	panicking: bool,
+	panic_tok: int,
+}
+
+parse :: proc(
+	tokens: []Token,
+	files: []Source_File,
+	temp_allocator: runtime.Allocator,
+	errors: ^[dynamic]Compile_Error,
+) -> (Ast, bool) {
+	token_count := len(tokens)
+
+	parser := Parser {
+		ast = {
+			root_file = tokens[token_count - 1].file,
+			items = make([dynamic]Ast_Item, 0, token_count / 16 + 16, temp_allocator),
+			exprs = make([dynamic]Ast_Expr, 1, token_count / 2 + 32, temp_allocator),
+			expr_args = make([dynamic]Ast_Expr_Index, 0, token_count / 4 + 16, temp_allocator),
+			stmts = make([dynamic]Ast_Stmt, 1, token_count / 5 + 32, temp_allocator),
+			vars = make([dynamic]Ast_Var, 0, token_count / 8 + 32, temp_allocator),
+			structs = make([dynamic]Ast_Struct, temp_allocator),
+			uniform_blocks = make([dynamic]Ast_Uniform_Block, temp_allocator),
+			funcs = make([dynamic]Ast_Func, 0, token_count / 24 + 16, temp_allocator),
+		},
+		files = files,
+		errors = errors,
+		tokens = tokens,
+	}
+
+	ps := &parser
+
+	for peek(ps) != .EOF {
+		// After an error, skip to the next declaration so that later errors are also reported.
+		if ps.panicking {
+			synchronize(ps)
+
+			if peek(ps) == .RBrace {
+				advance(ps)
 			}
+
+			continue
 		}
-	}
 
-	resize(&c.scope, pop(&c.scope_marks))
-}
-
-declare_var :: proc(c: ^Compiler, v: Var) -> Var_Index {
-	scope_start := 0
-
-	if len(c.scope_marks) > 0 {
-		scope_start = c.scope_marks[len(c.scope_marks) - 1]
-	}
-
-	for i in scope_start..<len(c.scope) {
-		if c.vars[c.scope[i]].name == v.name {
-			compile_error(c, v.file, v.line, "'%s' is already declared", v.name)
-			return 0
-		}
-	}
-
-	if is_reserved_name(v.name) {
-		compile_error(c, v.file, v.line, "'%s' cannot be used as a name, GLSL reserves it", v.name)
-		return 0
-	}
-
-	append(&c.vars, v)
-	idx := Var_Index(len(c.vars) - 1)
-	append(&c.scope, idx)
-	return idx
-}
-
-parse_qualifiers :: proc(c: ^Compiler) -> Qualifiers {
-	q := Qualifiers { location = -1 }
-
-	for !c.failed {
-		tok := c.tokens[c.tok]
+		tok := ps.tokens[ps.tok]
 
 		#partial switch tok.kind {
-		case .Kw_Const: q.is_const = true
-		case .Kw_Uniform: q.is_uniform = true
-		case .Kw_In: q.is_in = true
-		case .Kw_Out: q.is_out = true
-		case .Kw_Inout: q.is_inout = true
-		case .Kw_Flat: q.interpolation = .Flat
-		case .Kw_Smooth: q.interpolation = .Smooth
-		case .Kw_Noperspective:
-			compile_error(
-				c,
-				tok.file,
-				tok.line,
+		case .Semicolon:
+			advance(ps)
+
+		case .KW_Precision:
+			for peek(ps) != .Semicolon && peek(ps) != .EOF {
+				advance(ps)
+			}
+
+		case .KW_Struct:
+			index := parse_struct(ps)
+			append(&ps.ast.items, Ast_Item { kind = .Struct, index = index })
+
+		case:
+			parse_global(ps)
+		}
+	}
+
+	return ps.ast, !ps.failed
+}
+
+parse_error :: proc(ps: ^Parser, pos: Pos, format: string, args: ..any) {
+	ps.failed = true
+
+	if ps.panicking {
+		return
+	}
+
+	ps.panicking = true
+	ps.panic_tok = ps.tok
+	add_error(ps.errors, ps.files, pos, format, ..args)
+
+	if len(ps.errors) >= MAX_ERRORS {
+		ps.tok = len(ps.tokens) - 1
+	}
+}
+
+// Recovers from a parse error by skipping tokens until a likely boundary, then clears
+// `panicking`. It stops after:
+// - a `;` at brace depth 0, which ends the broken declaration or statement
+// - a `{ ... }` block that opened during the skip, which ends a broken function
+// It stops before a `}` at depth 0, since that brace closes the surrounding block and the
+// caller must consume it. If the broken statement's `;` was already consumed, nothing is
+// skipped.
+synchronize :: proc(ps: ^Parser) {
+	depth := 0
+
+	if ps.tok > ps.panic_tok && ps.tokens[ps.tok - 1].kind == .Semicolon {
+		ps.panicking = false
+		return
+	}
+
+	for peek(ps) != .EOF {
+		k := peek(ps)
+
+		if k == .RBrace {
+			if depth == 0 {
+				break
+			}
+
+			advance(ps)
+			depth -= 1
+
+			if depth == 0 {
+				break
+			}
+
+			continue
+		}
+
+		if k == .LBrace {
+			depth += 1
+		}
+
+		advance(ps)
+
+		if k == .Semicolon && depth == 0 {
+			break
+		}
+	}
+
+	ps.panicking = false
+}
+
+peek :: proc(ps: ^Parser) -> Token_Kind {
+	return ps.tokens[ps.tok].kind
+}
+
+peek_at :: proc(ps: ^Parser, offset: int) -> Token_Kind {
+	idx := ps.tok + offset
+
+	if idx >= len(ps.tokens) {
+		return .EOF
+	}
+
+	return ps.tokens[idx].kind
+}
+
+advance :: proc(ps: ^Parser) -> Token {
+	t := ps.tokens[ps.tok]
+
+	if ps.tok < len(ps.tokens) - 1 {
+		ps.tok += 1
+	}
+
+	return t
+}
+
+accept :: proc(ps: ^Parser, kind: Token_Kind) -> bool {
+	if ps.tokens[ps.tok].kind != kind {
+		return false
+	}
+
+	advance(ps)
+	return true
+}
+
+expect :: proc(ps: ^Parser, kind: Token_Kind, what: string) -> Token {
+	t := ps.tokens[ps.tok]
+
+	if t.kind != kind {
+		if t.kind == .EOF {
+			last := ps.tokens[max(ps.tok - 1, 0)]
+			parse_error(ps, last.pos, "Expected %s but the file ended", what)
+		} else {
+			parse_error(ps, t.pos, "Expected %s but found '%s'", what, t.text)
+		}
+
+		return t
+	}
+
+	advance(ps)
+	return t
+}
+
+new_ast_expr :: proc(ps: ^Parser, e: Ast_Expr) -> Ast_Expr_Index {
+	e := e
+	exprs := ps.ast.exprs[:]
+	depth := max(exprs[e.a].depth, exprs[e.b].depth, exprs[e.c].depth)
+
+	for i in 0..<e.args_count {
+		depth = max(depth, exprs[ps.ast.expr_args[e.args_start + i]].depth)
+	}
+
+	if depth >= MAX_EXPR_DEPTH {
+		parse_error(ps, e.tok.pos, "The expression is too long. Split it into several statements")
+	} else {
+		depth += 1
+	}
+
+	e.depth = depth
+	append(&ps.ast.exprs, e)
+	return Ast_Expr_Index(len(ps.ast.exprs) - 1)
+}
+
+new_ast_stmt :: proc(ps: ^Parser, s: Ast_Stmt) -> Ast_Stmt_Index {
+	append(&ps.ast.stmts, s)
+	return Ast_Stmt_Index(len(ps.ast.stmts) - 1)
+}
+
+ast_expr_start :: proc(ast: ^Ast, e: Ast_Expr_Index) -> Token {
+	ex := ast.exprs[e]
+
+	#partial switch ex.kind {
+	case .Postfix, .Binary, .Assign, .Ternary, .Comma, .Index, .Field, .Length:
+		return ast_expr_start(ast, ex.a)
+	}
+
+	return ex.tok
+}
+
+parse_qualifiers :: proc(ps: ^Parser) -> Ast_Qualifiers {
+	q: Ast_Qualifiers
+
+	for !ps.panicking {
+		tok := ps.tokens[ps.tok]
+
+		#partial switch tok.kind {
+		case .KW_Const: q.is_const = true
+		case .KW_Uniform: q.is_uniform = true
+		case .KW_In: q.is_in = true
+		case .KW_Out: q.is_out = true
+		case .KW_Inout: q.is_inout = true
+		case .KW_Flat: q.interpolation = .Flat
+		case .KW_Smooth: q.interpolation = .Smooth
+		case .KW_Noperspective:
+			parse_error(
+				ps,
+				tok.pos,
 				"'noperspective' is not supported, because GLSL ES (web and Android) does not " +
 				"have it. Remove it: when gl_Position.w is 1, as it is in 2D, it makes no " +
 				"difference. With a perspective projection, multiply the value by gl_Position.w " +
-				"in the vertex stage and by gl_FragCoord.w in the fragment stage",
+				"in the vertex shader and by gl_FragCoord.w in the fragment shader",
 			)
 			return q
-		case .Kw_Highp, .Kw_Mediump, .Kw_Lowp:
+		case .KW_Highp, .KW_Mediump, .KW_Lowp:
 
-		case .Kw_Layout:
-			advance(c)
-			expect(c, .LParen, "'('")
+		case .KW_Layout:
+			advance(ps)
+			expect(ps, .LParen, "'('")
 
-			for !c.failed {
-				name := expect(c, .Ident, "a layout name")
+			for !ps.panicking {
+				name := expect(ps, .Ident, "a layout name")
 
 				if name.text == "std140" {
-					if !accept(c, .Comma) {
+					if !accept(ps, .Comma) {
 						break
 					}
 
@@ -109,1115 +419,279 @@ parse_qualifiers :: proc(c: ^Compiler) -> Qualifiers {
 				}
 
 				if name.text != "location" {
-					compile_error(
-						c,
-						name.file,
-						name.line,
+					parse_error(
+						ps,
+						name.pos,
 						"layout(%s) is not supported, only layout(location = N) and layout(std140)",
 						name.text,
 					)
 					return q
 				}
 
-				expect(c, .Assign, "'='")
-				q.location = i32(parse_const_int_or_zero(c))
+				expect(ps, .Assign, "'='")
+				q.location = parse_ternary(ps)
 
-				if !accept(c, .Comma) {
+				if !accept(ps, .Comma) {
 					break
 				}
 			}
 
-			expect(c, .RParen, "')'")
+			expect(ps, .RParen, "')'")
 			continue
 
 		case:
 			return q
 		}
 
-		advance(c)
+		advance(ps)
 	}
 
 	return q
 }
 
-parse_const_int_or_zero :: proc(c: ^Compiler) -> int {
-	tok := c.tokens[c.tok]
-	e := parse_ternary(c)
-
-	if c.failed {
-		return 0
-	}
-
-	ex := c.exprs[e]
-
-	if ex.kind != .Literal || (ex.type != T_INT && ex.type != T_UINT) || ex.ival < 0 {
-		compile_error(c, tok.file, tok.line, "Expected a constant integer")
-		return 0
-	}
-
-	return int(ex.ival)
-}
-
-parse_type :: proc(c: ^Compiler) -> Type_Index {
-	tok := c.tokens[c.tok]
+parse_type :: proc(ps: ^Parser) -> Ast_Type {
+	tok := ps.tokens[ps.tok]
 
 	if tok.kind != .Ident {
-		expect(c, .Ident, "a type")
-		return T_NONE
+		expect(ps, .Ident, "a type")
+		return {}
 	}
 
-	type := lookup_type(c, tok)
+	advance(ps)
+	type := Ast_Type { name = tok }
 
-	if type == T_NONE {
-		if is_unsupported_type_name(tok.text) {
-			compile_error(c, tok.file, tok.line, "The type '%s' is not supported", tok.text)
-		} else {
-			compile_error(c, tok.file, tok.line, "'%s' is not a known type", tok.text)
-		}
-
-		return T_NONE
-	}
-
-	advance(c)
-
-	if peek(c) == .LBracket && peek_at(c, 1) != .RBracket {
-		advance(c)
-		length := parse_const_int(c, "an array size")
-		expect(c, .RBracket, "']'")
-		type = type_array(c, type, length)
+	if peek(ps) == .LBracket && peek_at(ps, 1) != .RBracket {
+		advance(ps)
+		type.size = parse_ternary(ps)
+		expect(ps, .RBracket, "']'")
 	}
 
 	return type
 }
 
-is_unsupported_type_name :: proc(name: string) -> bool {
-	switch name {
-	case "double", "dvec2", "dvec3", "dvec4", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3",
-	     "mat3x4", "mat4x2", "mat4x3", "mat4x4", "sampler1D", "sampler3D", "samplerCube",
-	     "sampler2DArray", "sampler2DShadow", "sampler2DRect", "sampler2DMS", "isampler2D",
-	     "usampler2D":
-		return true
+parse_array_suffix :: proc(ps: ^Parser) -> Ast_Array_Suffix {
+	if peek(ps) != .LBracket {
+		return {}
 	}
 
-	return false
+	suffix := Ast_Array_Suffix { tok = advance(ps) }
+
+	if accept(ps, .RBracket) {
+		suffix.unsized = true
+		return suffix
+	}
+
+	suffix.size = parse_ternary(ps)
+	expect(ps, .RBracket, "']'")
+
+	if peek(ps) == .LBracket {
+		parse_error(ps, suffix.tok.pos, "Arrays of arrays are not supported")
+	}
+
+	return suffix
 }
 
-is_reserved_name :: proc(name: string) -> bool {
-	if len(name) >= 3 && name[:3] == "gl_" {
-		return true
-	}
+parse_members :: proc(ps: ^Parser, name_what: string) -> (start: i32, count: i32) {
+	start = i32(len(ps.ast.vars))
 
-	if len(name) >= 7 && name[:7] == "karl2d_" {
-		return true
-	}
-
-	switch name {
-	case CONSTANTS_BLOCK_NAME, "attribute", "varying", "centroid", "invariant", "common",
-	     "partition", "active", "asm", "class", "union", "enum", "typedef", "template", "this",
-	     "packed", "goto", "inline", "noinline", "volatile", "public", "static", "extern",
-	     "external", "interface", "long", "short", "half", "fixed", "unsigned", "superp", "input",
-	     "output", "filter", "sizeof", "cast", "namespace", "using", "sample", "patch",
-	     "subroutine", "resource", "atomic_uint", "coherent", "restrict", "readonly", "writeonly",
-	     "precise", "register", "double":
-		return true
-	}
-
-	return false
-}
-
-parse_array_suffix :: proc(c: ^Compiler, type: Type_Index) -> (result: Type_Index, unsized: bool) {
-	if peek(c) != .LBracket {
-		return type, false
-	}
-
-	tok := advance(c)
-
-	if accept(c, .RBracket) {
-		return type, true
-	}
-
-	if c.types[type].kind == .Array {
-		compile_error(c, tok.file, tok.line, "Arrays of arrays are not supported")
-		return type, false
-	}
-
-	length := parse_const_int(c, "an array size")
-	expect(c, .RBracket, "']'")
-
-	if peek(c) == .LBracket {
-		compile_error(c, tok.file, tok.line, "Arrays of arrays are not supported")
-		return type, false
-	}
-
-	return type_array(c, type, length), false
-}
-
-parse_program :: proc(c: ^Compiler) {
-	for peek(c) != .EOF {
-		tok := c.tokens[c.tok]
-
-		#partial switch tok.kind {
-		case .Stage_Vertex, .Stage_Fragment:
-			advance(c)
-			stage := tok.kind == .Stage_Vertex ? Stage.Vertex : Stage.Fragment
-			clear(&c.scope)
-
-			for &t in c.types {
-				if t.kind == .Struct {
-					t.hidden = true
-				}
-			}
-
-			c.stage = stage
-
-		case .Semicolon:
-			advance(c)
-
-		case .Kw_Precision:
-			for peek(c) != .Semicolon && peek(c) != .EOF {
-				advance(c)
-			}
-
-		case .Kw_Struct:
-			parse_struct(c)
-
-		case:
-			parse_global(c)
+	for peek(ps) != .RBrace && peek(ps) != .EOF {
+		if ps.panicking {
+			synchronize(ps)
+			continue
 		}
-	}
-}
 
-parse_struct :: proc(c: ^Compiler) {
-	advance(c)
-	name := expect(c, .Ident, "a struct name")
-	expect(c, .LBrace, "'{'")
+		parse_qualifiers(ps)
+		member_type := parse_type(ps)
 
-	if c.failed {
-		return
-	}
+		for !ps.panicking {
+			member := Ast_Var { type = member_type, name = expect(ps, .Ident, name_what) }
+			member.suffix = parse_array_suffix(ps)
+			append(&ps.ast.vars, member)
 
-	if is_reserved_name(name.text) {
-		compile_error(
-			c,
-			name.file,
-			name.line,
-			"'%s' cannot be used as a name, GLSL reserves it",
-			name.text,
-		)
-		return
-	}
-
-	depth := i32(len(c.scope_marks))
-	existing := lookup_type(c, name)
-
-	if existing != T_NONE && existing < T_FIRST_USER {
-		compile_error(c, name.file, name.line, "The type '%s' is already declared", name.text)
-		return
-	}
-
-	if existing != T_NONE && c.types[existing].scope_depth == depth {
-		compile_error(c, name.file, name.line, "The type '%s' is already declared", name.text)
-		return
-	}
-
-	fields := make([dynamic]Field, 0, 8, c.allocator)
-
-	for peek(c) != .RBrace && peek(c) != .EOF {
-		parse_qualifiers(c)
-		field_base := parse_type(c)
-
-		for !c.failed {
-			field_name := expect(c, .Ident, "a field name")
-			field_type, unsized := parse_array_suffix(c, field_base)
-
-			if c.failed {
-				return
-			}
-
-			if unsized || field_type == T_VOID || type_contains_sampler(c, field_type) {
-				compile_error(
-					c,
-					field_name.file,
-					field_name.line,
-					"The field '%s' has a type that cannot be used in a struct",
-					field_name.text,
-				)
-				return
-			}
-
-			if is_reserved_name(field_name.text) {
-				compile_error(
-					c,
-					field_name.file,
-					field_name.line,
-					"'%s' cannot be used as a name, GLSL reserves it",
-					field_name.text,
-				)
-				return
-			}
-
-			for f in fields {
-				if f.name == field_name.text {
-					compile_error(
-						c,
-						field_name.file,
-						field_name.line,
-						"The field '%s' is already declared",
-						field_name.text,
-					)
-					return
-				}
-			}
-
-			append(&fields, Field { name = field_name.text, type = field_type })
-
-			if !accept(c, .Comma) {
+			if !accept(ps, .Comma) {
 				break
 			}
 		}
 
-		expect(c, .Semicolon, "';'")
+		expect(ps, .Semicolon, "';'")
 	}
 
-	expect(c, .RBrace, "'}'")
-	expect(c, .Semicolon, "';'")
-
-	if c.failed {
-		return
-	}
-
-	if len(fields) == 0 {
-		compile_error(c, name.file, name.line, "The struct '%s' has no fields", name.text)
-		return
-	}
-
-	type := declare_struct(c, name, fields[:])
-
-	if depth > 0 {
-		c.types[type].local_name = name.text
-		c.types[type].name = fmt.aprintf(
-			"karl2d_local_%d_%s",
-			int(type),
-			name.text,
-			allocator = c.allocator,
-		)
-		c.types[type].scope_depth = depth
-		c.visible_local_structs += 1
-	}
+	expect(ps, .RBrace, "'}'")
+	return start, i32(len(ps.ast.vars)) - start
 }
 
-share_type :: proc(c: ^Compiler, type: Type_Index) {
-	ty := c.types[type]
-
-	if ty.kind == .Array {
-		share_type(c, ty.elem)
-		return
-	}
-
-	if ty.kind != .Struct {
-		return
-	}
-
-	c.types[type].stage = .Shared
-
-	for f in ty.fields {
-		share_type(c, f.type)
-	}
+parse_struct :: proc(ps: ^Parser) -> i32 {
+	advance(ps)
+	s := Ast_Struct { name = expect(ps, .Ident, "a struct name") }
+	expect(ps, .LBrace, "'{'")
+	s.fields_start, s.fields_count = parse_members(ps, "a field name")
+	expect(ps, .Semicolon, "';'")
+	append(&ps.ast.structs, s)
+	return i32(len(ps.ast.structs) - 1)
 }
 
-declare_struct :: proc(c: ^Compiler, name: Token, fields: []Field) -> Type_Index {
-	if len(c.scope_marks) == 0 {
-		for &t, t_idx in c.types {
-			if t.kind != .Struct {
-				continue
-			}
+parse_uniform_block :: proc(ps: ^Parser, q: Ast_Qualifiers) {
+	b := Ast_Uniform_Block { q = q, name = advance(ps) }
+	advance(ps)
+	b.members_start, b.members_count = parse_members(ps, "a name")
 
-			if !t.hidden {
-				continue
-			}
-
-			if t.scope_depth != 0 {
-				continue
-			}
-
-			if t.name != name.text {
-				continue
-			}
-
-			same := len(t.fields) == len(fields)
-
-			if same {
-				for f, f_idx in fields {
-					if t.fields[f_idx].name != f.name || t.fields[f_idx].type != f.type {
-						same = false
-						break
-					}
-				}
-			}
-
-			if same {
-				t.hidden = false
-				t.stage = .Shared
-				return Type_Index(t_idx)
-			}
-
-			if t.stage == .Shared {
-				compile_error(
-					c,
-					name.file,
-					name.line,
-					"The struct '%s' is used by a uniform, so it must have the same fields in " +
-					"both shaders",
-					name.text,
-				)
-				return T_NONE
-			}
-		}
+	if peek(ps) == .Ident {
+		b.has_instance = true
+		b.instance = advance(ps)
 	}
 
-	offset := 0
-
-	for &f in fields {
-		field_size, field_align := type_std140_layout(c, f.type)
-		offset = (offset + field_align - 1) / field_align * field_align
-		f.offset = i32(offset)
-		offset += field_size
-	}
-
-	append(&c.types, Type { kind = .Struct, name = name.text, fields = fields, stage = c.stage })
-	append(&c.decls, Decl { kind = .Struct, index = i32(len(c.types) - 1) })
-	return Type_Index(len(c.types) - 1)
+	expect(ps, .Semicolon, "';'")
+	append(&ps.ast.uniform_blocks, b)
+	append(
+		&ps.ast.items,
+		Ast_Item { kind = .Uniform_Block, index = i32(len(ps.ast.uniform_blocks) - 1) },
+	)
 }
 
-parse_uniform_block :: proc(c: ^Compiler, q: Qualifiers) {
-	block_name := c.tokens[c.tok]
-	advance(c)
-	advance(c)
-	fields := make([dynamic]Field, 0, 8, c.allocator)
-	names := make([dynamic]Token, 0, 8, c.allocator)
+parse_global :: proc(ps: ^Parser) {
+	q := parse_qualifiers(ps)
 
-	for peek(c) != .RBrace && peek(c) != .EOF {
-		parse_qualifiers(c)
-		member_base := parse_type(c)
+	if ps.panicking {
+		return
+	}
 
-		for !c.failed {
-			member_name := expect(c, .Ident, "a name")
-			member_type, unsized := parse_array_suffix(c, member_base)
+	first := ps.tokens[ps.tok]
 
-			if c.failed {
-				return
-			}
+	if q.is_uniform && first.kind == .Ident && peek_at(ps, 1) == .LBrace {
+		parse_uniform_block(ps, q)
+		return
+	}
 
-			if unsized {
-				compile_error(
-					c,
-					member_name.file,
-					member_name.line,
-					"The array '%s' needs a size",
-					member_name.text,
-				)
-				return
-			}
+	type := parse_type(ps)
+	name := expect(ps, .Ident, "a name")
 
-			if type_contains_sampler(c, member_type) {
-				compile_error(
-					c,
-					member_name.file,
-					member_name.line,
-					"A sampler2D cannot be inside a uniform block. Declare it as 'uniform " +
-					"sampler2D %s;'",
-					member_name.text,
-				)
-				return
-			}
+	if ps.panicking {
+		return
+	}
 
-			append(&fields, Field { name = member_name.text, type = member_type })
-			append(&names, member_name)
+	if peek(ps) == .LParen {
+		parse_function(ps, type, name)
+		return
+	}
 
-			if !accept(c, .Comma) {
-				break
-			}
+	for !ps.panicking {
+		v := Ast_Var { q = q, type = type, name = name, suffix = parse_array_suffix(ps) }
+
+		if accept(ps, .Assign) {
+			v.init = parse_assign(ps)
 		}
 
-		expect(c, .Semicolon, "';'")
-	}
+		append(&ps.ast.vars, v)
+		append(&ps.ast.items, Ast_Item { kind = .Var, index = i32(len(ps.ast.vars) - 1) })
 
-	expect(c, .RBrace, "'}'")
-
-	if c.failed {
-		return
-	}
-
-	if len(fields) == 0 {
-		compile_error(
-			c,
-			block_name.file,
-			block_name.line,
-			"The uniform block '%s' has no members",
-			block_name.text,
-		)
-		return
-	}
-
-	if peek(c) != .Ident {
-		expect(c, .Semicolon, "';'")
-
-		for f, f_idx in fields {
-			declare_global(c, q, f.type, names[f_idx], 0)
-		}
-
-		return
-	}
-
-	instance_name := c.tokens[c.tok]
-	advance(c)
-	expect(c, .Semicolon, "';'")
-
-	if c.failed {
-		return
-	}
-
-	type := lookup_type(c, block_name)
-
-	if type == T_NONE {
-		type = declare_struct(c, block_name, fields[:])
-	}
-
-	declare_global(c, q, type, instance_name, 0)
-}
-
-parse_global :: proc(c: ^Compiler) {
-	q := parse_qualifiers(c)
-
-	if c.failed {
-		return
-	}
-
-	first := c.tokens[c.tok]
-
-	if q.is_uniform && first.kind == .Ident && peek_at(c, 1) == .LBrace {
-		parse_uniform_block(c, q)
-		return
-	}
-
-	base_type := parse_type(c)
-	name := expect(c, .Ident, "a name")
-
-	if c.failed {
-		return
-	}
-
-	if peek(c) == .LParen {
-		parse_function(c, q, base_type, name)
-		return
-	}
-
-	for !c.failed {
-		type, unsized := parse_array_suffix(c, base_type)
-		init: Expr_Index
-
-		if accept(c, .Assign) {
-			init = parse_assign(c)
-		}
-
-		if c.failed {
-			return
-		}
-
-		if unsized {
-			if init == 0 || c.types[c.exprs[init].type].kind != .Array {
-				compile_error(c, name.file, name.line, "The array '%s' needs a size", name.text)
-				return
-			}
-
-			type = c.exprs[init].type
-		}
-
-		declare_global(c, q, type, name, init)
-
-		if !accept(c, .Comma) {
+		if !accept(ps, .Comma) {
 			break
 		}
 
-		name = expect(c, .Ident, "a name")
+		name = expect(ps, .Ident, "a name")
 	}
 
-	expect(c, .Semicolon, "';'")
+	expect(ps, .Semicolon, "';'")
 }
 
-declare_global :: proc(
-	c: ^Compiler,
-	q: Qualifiers,
-	type: Type_Index,
-	name: Token,
-	init_expr: Expr_Index,
+parse_function :: proc(ps: ^Parser, return_type: Ast_Type, name: Token) {
+	advance(ps)
+	f := Ast_Func { return_type = return_type, name = name, params_start = i32(len(ps.ast.vars)) }
+
+	if peek(ps) == .Ident && ps.tokens[ps.tok].text == "void" && peek_at(ps, 1) == .RParen {
+		advance(ps)
+	}
+
+	for peek(ps) != .RParen && !ps.panicking {
+		param := Ast_Var { q = parse_qualifiers(ps), type = parse_type(ps) }
+		param.name = ps.tokens[ps.tok]
+
+		if param.name.kind == .Ident {
+			advance(ps)
+		} else {
+			param.name.text = ""
+		}
+
+		param.suffix = parse_array_suffix(ps)
+		append(&ps.ast.vars, param)
+
+		if !accept(ps, .Comma) {
+			break
+		}
+	}
+
+	expect(ps, .RParen, "')'")
+	f.params_count = i32(len(ps.ast.vars)) - f.params_start
+
+	if !accept(ps, .Semicolon) {
+		if peek(ps) != .LBrace {
+			expect(ps, .LBrace, "'{'")
+			return
+		}
+
+		f.has_body = true
+		f.body = parse_block(ps, false)
+	}
+
+	append(&ps.ast.funcs, f)
+	append(&ps.ast.items, Ast_Item { kind = .Func, index = i32(len(ps.ast.funcs) - 1) })
+}
+
+ast_stmt_append :: proc(
+	ps: ^Parser,
+	first: ^Ast_Stmt_Index,
+	last: ^Ast_Stmt_Index,
+	s: Ast_Stmt_Index,
 ) {
-	init := init_expr
-
-	if type == T_VOID {
-		compile_error(c, name.file, name.line, "'%s' cannot be void", name.text)
+	if s == 0 {
 		return
 	}
 
-	if init != 0 {
-		init = convert_to(c, init, type, "initial value")
-
-		if c.failed {
-			return
-		}
+	if first^ == 0 {
+		first^ = s
+	} else {
+		ps.ast.stmts[last^].next = s
 	}
 
-	v := Var {
-		name = name.text,
-		type = type,
-		stage = c.stage,
-		file = name.file,
-		line = name.line,
-		location = q.location,
-		interpolation = q.interpolation,
-		init = init,
-		kind = .Global,
-	}
+	last^ = s
 
-	is_sampler := type_contains_sampler(c, type)
-
-	if is_sampler && (!q.is_uniform || type != T_SAMPLER_2D) {
-		compile_error(
-			c,
-			name.file,
-			name.line,
-			"A sampler2D can only be declared as 'uniform sampler2D %s;'",
-			name.text,
-		)
-		return
-	}
-
-	if q.is_uniform {
-		v.kind = .Uniform
-		share_type(c, type)
-		list := is_sampler ? &c.textures : &c.uniforms
-
-		if is_sampler && len(c.textures) >= MAX_TEXTURES {
-			compile_error(
-				c,
-				name.file,
-				name.line,
-				"Too many textures, a shader can use at most %d",
-				MAX_TEXTURES,
-			)
-			return
-		}
-
-		if init != 0 && !is_const_expr(c, init) {
-			compile_error(
-				c,
-				name.file,
-				name.line,
-				"The default value of the uniform '%s' must be constant",
-				name.text,
-			)
-			return
-		}
-
-		if (c.types[type].kind == .Struct || c.types[type].kind == .Array) &&
-		   type_contains_bool(c, type) {
-			compile_error(
-				c,
-				name.file,
-				name.line,
-				"The uniform '%s' has a bool inside a struct or array, which is not supported. " +
-				"Use an int instead",
-				name.text,
-			)
-			return
-		}
-
-		for existing in list {
-			ev := c.vars[existing]
-
-			if ev.name != name.text {
-				continue
-			}
-
-			if ev.stage == c.stage || ev.stage == .Shared {
-				break
-			}
-
-			if ev.type != type {
-				compile_error(
-					c,
-					name.file,
-					name.line,
-					"The uniform '%s' has a different type in the other stage",
-					name.text,
-				)
-				return
-			}
-
-			c.vars[existing].stage = .Shared
-			append(&c.scope, existing)
-			return
-		}
-
-		idx := declare_var(c, v)
-
-		if idx != 0 {
-			append(list, idx)
-			append(&c.decls, Decl { kind = .Var, index = i32(idx) })
-		}
-
-		return
-	}
-
-	if q.is_in || q.is_out {
-		ty := c.types[type]
-
-		if ty.kind != .Scalar && ty.kind != .Vector {
-			compile_error(c, name.file, name.line, "'%s' must be a number or a vector", name.text)
-			return
-		}
-
-		if ty.scalar == .Bool {
-			compile_error(c, name.file, name.line, "'%s' cannot be a bool", name.text)
-			return
-		}
-
-		if init != 0 {
-			compile_error(c, name.file, name.line, "'%s' cannot have an initial value", name.text)
-			return
-		}
-
-		v.kind = q.is_in ? .Input : .Output
-
-		if c.stage == .Vertex && q.is_in {
-			if ty.scalar != .Float {
-				compile_error(
-					c,
-					name.file,
-					name.line,
-					"The vertex input '%s' must be a float or a float vector",
-					name.text,
-				)
-				return
-			}
-
-			idx := declare_var(c, v)
-
-			if idx != 0 {
-				append(&c.inputs, idx)
-			}
-
-			return
-		}
-
-		if c.stage == .Fragment && q.is_out {
-			if type != T_VEC4 {
-				compile_error(
-					c,
-					name.file,
-					name.line,
-					"The fragment output '%s' must be a vec4",
-					name.text,
-				)
-				return
-			}
-
-			if c.frag_output != 0 {
-				compile_error(c, name.file, name.line, "Only one fragment output is supported")
-				return
-			}
-
-			c.frag_output = declare_var(c, v)
-			return
-		}
-
-		if ty.scalar != .Float {
-			v.interpolation = .Flat
-		}
-
-		if c.stage == .Vertex {
-			idx := declare_var(c, v)
-
-			if idx != 0 {
-				append(&c.varyings, Varying { vertex_var = idx })
-			}
-
-			return
-		}
-
-		for &vary in c.varyings {
-			vv := c.vars[vary.vertex_var]
-
-			if vv.name != name.text {
-				continue
-			}
-
-			if vv.type != type {
-				compile_error(
-					c,
-					name.file,
-					name.line,
-					"'%s' is a '%s' here but a '%s' in the vertex stage",
-					name.text,
-					type_name(c, type),
-					type_name(c, vv.type),
-				)
-				return
-			}
-
-			if vv.interpolation != v.interpolation {
-				compile_error(
-					c,
-					name.file,
-					name.line,
-					"'%s' has a different interpolation in the vertex stage",
-					name.text,
-				)
-				return
-			}
-
-			vary.fragment_var = declare_var(c, v)
-			return
-		}
-
-		compile_error(
-			c,
-			name.file,
-			name.line,
-			"The fragment input '%s' has no matching 'out' in the vertex stage",
-			name.text,
-		)
-		return
-	}
-
-	if init != 0 && !is_const_expr(c, init) {
-		compile_error(
-			c,
-			name.file,
-			name.line,
-			"The initial value of '%s' must be constant. Assign it inside main instead",
-			name.text,
-		)
-		return
-	}
-
-	if q.is_const {
-		if init == 0 {
-			compile_error(c, name.file, name.line, "The constant '%s' needs a value", name.text)
-			return
-		}
-
-		v.is_const = true
-		set_const_value(c, &v, init)
-	}
-
-	idx := declare_var(c, v)
-
-	if idx != 0 {
-		append(&c.decls, Decl { kind = .Var, index = i32(idx) })
+	for ps.ast.stmts[last^].next != 0 {
+		last^ = ps.ast.stmts[last^].next
 	}
 }
 
-set_const_value :: proc(c: ^Compiler, v: ^Var, init: Expr_Index) {
-	ex := c.exprs[init]
+parse_block :: proc(ps: ^Parser, new_scope: bool) -> Ast_Stmt_Index {
+	open := expect(ps, .LBrace, "'{'")
+	block := new_ast_stmt(ps, Ast_Stmt { kind = .Block, tok = open, new_scope = new_scope })
+	first := Ast_Stmt_Index(0)
+	last := Ast_Stmt_Index(0)
 
-	if ex.kind != .Literal {
-		return
-	}
-
-	v.has_const_value = true
-	v.ival = ex.ival
-	v.fval = ex.fval
-}
-
-is_const_expr :: proc(c: ^Compiler, e: Expr_Index) -> bool {
-	ex := c.exprs[e]
-
-	#partial switch ex.kind {
-	case .Literal:
-		return true
-
-	case .Unary:
-		return ex.op != .Inc && ex.op != .Dec && is_const_expr(c, ex.a)
-
-	case .Binary, .Index, .Field, .Swizzle, .Ternary:
-		if !is_const_expr(c, ex.a) {
-			return false
-		}
-
-		if ex.b != 0 && !is_const_expr(c, ex.b) {
-			return false
-		}
-
-		return ex.c == 0 || is_const_expr(c, ex.c)
-
-	case .Construct, .Builtin_Call:
-		if ex.kind == .Builtin_Call {
-			#partial switch ex.builtin {
-			case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size, .DFdx, .DFdy,
-			     .Fwidth:
-				return false
-			}
-		}
-
-		for i in 0..<ex.args_count {
-			if !is_const_expr(c, c.expr_args[ex.args_start + i]) {
-				return false
-			}
-		}
-
-		return true
-
-	case .Var:
-		v := c.vars[ex.var]
-		return v.is_const && v.kind != .Param && v.init != 0
-	}
-
-	return false
-}
-
-parse_function :: proc(c: ^Compiler, q: Qualifiers, return_type: Type_Index, name: Token) {
-	advance(c)
-	if is_reserved_name(name.text) {
-		compile_error(
-			c,
-			name.file,
-			name.line,
-			"'%s' cannot be used as a name, GLSL reserves it",
-			name.text,
-		)
-		return
-	}
-
-	params := make([dynamic]Var_Index, 0, 8, c.allocator)
-	push_scope(c)
-
-	if peek(c) == .Ident && c.tokens[c.tok].text == "void" && peek_at(c, 1) == .RParen {
-		advance(c)
-	}
-
-	for peek(c) != .RParen && !c.failed {
-		pq := parse_qualifiers(c)
-		param_base := parse_type(c)
-		param_name := c.tokens[c.tok]
-
-		if param_name.kind == .Ident {
-			advance(c)
-		} else {
-			param_name.text = ""
-		}
-
-		param_type, unsized := parse_array_suffix(c, param_base)
-
-		if c.failed {
-			break
-		}
-
-		if unsized || param_type == T_VOID {
-			compile_error(
-				c,
-				param_name.file,
-				param_name.line,
-				"The parameter '%s' has a type that cannot be used here",
-				param_name.text,
-			)
-			break
-		}
-
-		v := Var {
-			name = param_name.text,
-			type = param_type,
-			kind = .Param,
-			stage = c.stage,
-			is_const = pq.is_const,
-			file = param_name.file,
-			line = param_name.line,
-			location = -1,
-		}
-
-		if pq.is_inout {
-			v.param_qualifier = .Inout
-		} else if pq.is_out {
-			v.param_qualifier = .Out
-		}
-
-		if param_type == T_SAMPLER_2D && v.param_qualifier != .In {
-			compile_error(
-				c,
-				param_name.file,
-				param_name.line,
-				"A sampler2D parameter cannot be 'out' or 'inout'",
-			)
-			break
-		}
-
-		idx: Var_Index
-
-		if v.name == "" {
-			append(&c.vars, v)
-			idx = Var_Index(len(c.vars) - 1)
-		} else {
-			idx = declare_var(c, v)
-		}
-
-		append(&params, idx)
-
-		if !accept(c, .Comma) {
-			break
-		}
-	}
-
-	expect(c, .RParen, "')'")
-
-	if c.failed {
-		return
-	}
-
-	func_idx := Func_Index(0)
-
-	for fi in 1..<len(c.funcs) {
-		f := c.funcs[fi]
-
-		if f.name != name.text {
+	for peek(ps) != .RBrace && peek(ps) != .EOF {
+		if ps.panicking {
+			synchronize(ps)
 			continue
 		}
 
-		if f.stage != .Shared && f.stage != c.stage {
-			continue
-		}
-
-		if len(f.params) != len(params) {
-			continue
-		}
-
-		same := true
-
-		for p, p_idx in f.params {
-			if c.vars[p].type != c.vars[params[p_idx]].type {
-				same = false
-				break
-			}
-		}
-
-		if !same {
-			continue
-		}
-
-		if f.has_body || f.return_type != return_type {
-			compile_error(
-				c,
-				name.file,
-				name.line,
-				"The function '%s' is already declared",
-				name.text,
-			)
-			return
-		}
-
-		func_idx = Func_Index(fi)
-		break
+		ast_stmt_append(ps, &first, &last, parse_statement(ps))
 	}
 
-	if func_idx == 0 {
-		append(&c.funcs, Func {
-			name = name.text,
-			return_type = return_type,
-			stage = c.stage,
-			file = name.file,
-			line = name.line,
-		})
+	ps.ast.stmts[block].first = first
 
-		func_idx = Func_Index(len(c.funcs) - 1)
+	if peek(ps) == .RBrace {
+		ps.panicking = false
 	}
 
-	c.funcs[func_idx].params = params[:]
-
-	if name.text == "main" {
-		if return_type != T_VOID || len(params) != 0 {
-			compile_error(c, name.file, name.line, "'main' must be declared as 'void main()'")
-			return
-		}
-
-		c.main_funcs[c.stage] = func_idx
-	}
-
-	if accept(c, .Semicolon) {
-		pop_scope(c)
-		return
-	}
-
-	if peek(c) != .LBrace {
-		expect(c, .LBrace, "'{'")
-		return
-	}
-
-	c.funcs[func_idx].has_body = true
-	c.funcs[func_idx].file = name.file
-	c.funcs[func_idx].line = name.line
-	c.cur_func = func_idx
-	body := parse_block(c, false)
-	c.cur_func = 0
-	c.funcs[func_idx].body = body
-	pop_scope(c)
-	append(&c.decls, Decl { kind = .Func, index = i32(func_idx) })
-}
-
-parse_block :: proc(c: ^Compiler, new_scope: bool) -> Stmt_Index {
-	open := expect(c, .LBrace, "'{'")
-
-	if new_scope {
-		push_scope(c)
-	}
-
-	block := new_stmt(c, Stmt { kind = .Block, file = open.file, line = open.line })
-	last := Stmt_Index(0)
-
-	for peek(c) != .RBrace && peek(c) != .EOF {
-		s := parse_statement(c)
-
-		if c.failed {
-			break
-		}
-
-		if s == 0 {
-			continue
-		}
-
-		if last == 0 {
-			c.stmts[block].first = s
-		} else {
-			c.stmts[last].next = s
-		}
-
-		last = s
-
-		for c.stmts[last].next != 0 {
-			last = c.stmts[last].next
-		}
-	}
-
-	expect(c, .RBrace, "'}'")
-
-	if new_scope {
-		pop_scope(c)
-	}
-
+	expect(ps, .RBrace, "'}'")
 	return block
 }
 
-is_declaration_start :: proc(c: ^Compiler) -> bool {
-	tok := c.tokens[c.tok]
-
-	#partial switch tok.kind {
-	case .Kw_Const, .Kw_Highp, .Kw_Mediump, .Kw_Lowp:
+is_declaration_start :: proc(ps: ^Parser) -> bool {
+	#partial switch peek(ps) {
+	case .KW_Const, .KW_Highp, .KW_Mediump, .KW_Lowp:
 		return true
 
 	case .Ident:
-		if lookup_type(c, tok) == T_NONE {
-			return false
-		}
-
-		next := peek_at(c, 1)
+		next := peek_at(ps, 1)
 
 		if next == .Ident {
 			return true
@@ -1229,107 +703,40 @@ is_declaration_start :: proc(c: ^Compiler) -> bool {
 
 		i := 2
 
-		for peek_at(c, i) != .RBracket && peek_at(c, i) != .EOF {
+		for peek_at(ps, i) != .RBracket && peek_at(ps, i) != .EOF {
 			i += 1
 		}
 
-		return peek_at(c, i + 1) == .Ident
+		return peek_at(ps, i + 1) == .Ident
 	}
 
 	return false
 }
 
-parse_local_decl :: proc(c: ^Compiler) -> Stmt_Index {
-	q := parse_qualifiers(c)
-	base_type := parse_type(c)
-	first := Stmt_Index(0)
-	last := Stmt_Index(0)
+parse_local_decl :: proc(ps: ^Parser) -> Ast_Stmt_Index {
+	q := parse_qualifiers(ps)
+	type := parse_type(ps)
+	first := Ast_Stmt_Index(0)
+	last := Ast_Stmt_Index(0)
 
-	for !c.failed {
-		name := expect(c, .Ident, "a name")
-		type, unsized := parse_array_suffix(c, base_type)
-		init: Expr_Index
+	for !ps.panicking {
+		v := Ast_Var { q = q, type = type, name = expect(ps, .Ident, "a name") }
+		v.suffix = parse_array_suffix(ps)
 
-		if accept(c, .Assign) {
-			init = parse_assign(c)
+		if accept(ps, .Assign) {
+			v.init = parse_assign(ps)
 		}
 
-		if c.failed {
-			return 0
-		}
+		append(&ps.ast.vars, v)
 
-		if unsized {
-			if init == 0 || c.types[c.exprs[init].type].kind != .Array {
-				compile_error(c, name.file, name.line, "The array '%s' needs a size", name.text)
-				return 0
-			}
-
-			type = c.exprs[init].type
-		}
-
-		if type == T_VOID || type_contains_sampler(c, type) {
-			compile_error(
-				c,
-				name.file,
-				name.line,
-				"'%s' has a type that cannot be used for a variable",
-				name.text,
-			)
-			return 0
-		}
-
-		if init != 0 {
-			init = convert_to(c, init, type, "initial value")
-		}
-
-		v := Var {
-			name = name.text,
-			type = type,
-			kind = .Local,
-			stage = c.stage,
-			is_const = q.is_const,
-			file = name.file,
-			line = name.line,
-			location = -1,
-			init = init,
-		}
-
-		if q.is_const {
-			if init == 0 {
-				compile_error(c, name.file, name.line, "The constant '%s' needs a value", name.text)
-				return 0
-			}
-
-			if !is_const_expr(c, init) {
-				compile_error(
-					c,
-					name.file,
-					name.line,
-					"The value of the constant '%s' is not constant. Remove 'const' or use only " +
-					"constants in the value",
-					name.text,
-				)
-				return 0
-			}
-
-			set_const_value(c, &v, init)
-		}
-
-		idx := declare_var(c, v)
-		s := new_stmt(
-			c,
-			Stmt { kind = .Decl, var = idx, expr = init, file = name.file, line = name.line },
+		s := new_ast_stmt(
+			ps,
+			Ast_Stmt { kind = .Var, tok = v.name, index = i32(len(ps.ast.vars) - 1) },
 		)
 
-		if first == 0 {
-			first = s
-		} else {
-			c.stmts[last].next = s
-		}
+		ast_stmt_append(ps, &first, &last, s)
 
-		last = s
-
-		if !accept(c, .Comma) {
+		if !accept(ps, .Comma) {
 			break
 		}
 	}
@@ -1337,670 +744,527 @@ parse_local_decl :: proc(c: ^Compiler) -> Stmt_Index {
 	return first
 }
 
-parse_condition :: proc(c: ^Compiler, what: string) -> Expr_Index {
-	tok := c.tokens[c.tok]
-	e := parse_expr(c)
-
-	if c.failed {
-		return 0
+nested_too_deeply :: proc(ps: ^Parser) -> bool {
+	if ps.nesting <= MAX_NESTING {
+		return false
 	}
 
-	if c.exprs[e].type != T_BOOL {
-		compile_error(
-			c,
-			tok.file,
-			tok.line,
-			"The condition of %s must be a bool but its type is '%s'",
-			what,
-			type_name(c, c.exprs[e].type),
-		)
-		return 0
-	}
-
-	return e
+	parse_error(
+		ps,
+		ps.tokens[ps.tok].pos,
+		"The code is nested too deeply, the limit is %d levels",
+		MAX_NESTING,
+	)
+	ps.tok = len(ps.tokens) - 1
+	return true
 }
 
-parse_statement :: proc(c: ^Compiler) -> Stmt_Index {
-	c.nesting += 1
-	defer c.nesting -= 1
+parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
+	ps.nesting += 1
+	defer ps.nesting -= 1
 
-	if c.nesting > MAX_NESTING {
-		compile_error(
-			c,
-			c.tokens[c.tok].file,
-			c.tokens[c.tok].line,
-			"The code is nested too deeply, the limit is %d levels",
-			MAX_NESTING,
-		)
-		c.tok = len(c.tokens) - 1
+	if nested_too_deeply(ps) {
 		return 0
 	}
 
-	tok := c.tokens[c.tok]
+	tok := ps.tokens[ps.tok]
 
 	#partial switch tok.kind {
 	case .Semicolon:
-		advance(c)
+		advance(ps)
 		return 0
 
 	case .LBrace:
-		return parse_block(c, true)
+		return parse_block(ps, true)
 
-	case .Kw_If:
-		advance(c)
-		expect(c, .LParen, "'('")
-		cond := parse_condition(c, "'if'")
-		expect(c, .RParen, "')'")
-		push_scope(c)
-		body := parse_statement(c)
-		pop_scope(c)
-		else_body: Stmt_Index
+	case .KW_If:
+		advance(ps)
+		expect(ps, .LParen, "'('")
+		cond := parse_expr(ps)
+		expect(ps, .RParen, "')'")
+		body := parse_statement(ps)
+		else_body: Ast_Stmt_Index
 
-		if accept(c, .Kw_Else) {
-			push_scope(c)
-			else_body = parse_statement(c)
-			pop_scope(c)
+		if accept(ps, .KW_Else) {
+			else_body = parse_statement(ps)
 		}
 
-		return new_stmt(
-			c,
-			Stmt {
-				kind = .If,
-				expr = cond,
-				body = body,
-				else_body = else_body,
-				file = tok.file,
-				line = tok.line,
-			},
+		return new_ast_stmt(
+			ps,
+			Ast_Stmt { kind = .If, tok = tok, expr = cond, body = body, else_body = else_body },
 		)
 
-	case .Kw_For:
-		advance(c)
-		expect(c, .LParen, "'('")
-		push_scope(c)
-		init: Stmt_Index
+	case .KW_For:
+		advance(ps)
+		expect(ps, .LParen, "'('")
+		init: Ast_Stmt_Index
 
-		if !accept(c, .Semicolon) {
-			if is_declaration_start(c) {
-				init = parse_local_decl(c)
+		if !accept(ps, .Semicolon) {
+			if is_declaration_start(ps) {
+				init = parse_local_decl(ps)
 			} else {
-				init_tok := c.tokens[c.tok]
-				init = new_stmt(
-					c,
-					Stmt {
-						kind = .Expr,
-						expr = parse_expr(c),
-						file = init_tok.file,
-						line = init_tok.line,
-					},
+				init_tok := ps.tokens[ps.tok]
+				init = new_ast_stmt(
+					ps,
+					Ast_Stmt { kind = .Expr, tok = init_tok, expr = parse_expr(ps) },
 				)
 			}
 
-			expect(c, .Semicolon, "';'")
+			expect(ps, .Semicolon, "';'")
 		}
 
-		cond: Expr_Index
+		cond: Ast_Expr_Index
 
-		if peek(c) != .Semicolon {
-			cond = parse_condition(c, "'for'")
+		if peek(ps) != .Semicolon {
+			cond = parse_expr(ps)
 		}
 
-		expect(c, .Semicolon, "';'")
-		post: Expr_Index
+		expect(ps, .Semicolon, "';'")
+		post: Ast_Expr_Index
 
-		if peek(c) != .RParen {
-			post = parse_expr(c)
+		if peek(ps) != .RParen {
+			post = parse_expr(ps)
 		}
 
-		expect(c, .RParen, "')'")
-		c.loop_depth += 1
-		body := peek(c) == .LBrace ? parse_block(c, false) : parse_statement(c)
-		c.loop_depth -= 1
-		pop_scope(c)
-		return new_stmt(
-			c,
-			Stmt {
+		expect(ps, .RParen, "')'")
+		body := peek(ps) == .LBrace ? parse_block(ps, false) : parse_statement(ps)
+
+		return new_ast_stmt(
+			ps,
+			Ast_Stmt {
 				kind = .For,
+				tok = tok,
 				first = init,
 				expr = cond,
 				post = post,
 				body = body,
-				file = tok.file,
-				line = tok.line,
 			},
 		)
 
-	case .Kw_While:
-		advance(c)
-		expect(c, .LParen, "'('")
-		cond := parse_condition(c, "'while'")
-		expect(c, .RParen, "')'")
-		push_scope(c)
-		c.loop_depth += 1
-		body := parse_statement(c)
-		c.loop_depth -= 1
-		pop_scope(c)
-		return new_stmt(
-			c,
-			Stmt { kind = .While, expr = cond, body = body, file = tok.file, line = tok.line },
-		)
+	case .KW_While:
+		advance(ps)
+		expect(ps, .LParen, "'('")
+		cond := parse_expr(ps)
+		expect(ps, .RParen, "')'")
+		body := parse_statement(ps)
+		return new_ast_stmt(ps, Ast_Stmt { kind = .While, tok = tok, expr = cond, body = body })
 
-	case .Kw_Do:
-		advance(c)
-		push_scope(c)
-		c.loop_depth += 1
-		body := parse_statement(c)
-		c.loop_depth -= 1
-		pop_scope(c)
-		expect(c, .Kw_While, "'while'")
-		expect(c, .LParen, "'('")
-		cond := parse_condition(c, "'while'")
-		expect(c, .RParen, "')'")
-		expect(c, .Semicolon, "';'")
-		return new_stmt(
-			c,
-			Stmt { kind = .Do_While, expr = cond, body = body, file = tok.file, line = tok.line },
-		)
+	case .KW_Do:
+		advance(ps)
+		body := parse_statement(ps)
+		expect(ps, .KW_While, "'while'")
+		expect(ps, .LParen, "'('")
+		cond := parse_expr(ps)
+		expect(ps, .RParen, "')'")
+		expect(ps, .Semicolon, "';'")
+		return new_ast_stmt(ps, Ast_Stmt { kind = .Do_While, tok = tok, expr = cond, body = body })
 
-	case .Kw_Return:
-		advance(c)
-		value: Expr_Index
-		return_type := c.funcs[c.cur_func].return_type
+	case .KW_Return:
+		advance(ps)
+		value: Ast_Expr_Index
 
-		if peek(c) != .Semicolon {
-			value = parse_expr(c)
-
-			if c.failed {
-				return 0
-			}
-
-			if return_type == T_VOID {
-				compile_error(c, tok.file, tok.line, "This function returns nothing")
-				return 0
-			}
-
-			value = convert_to(c, value, return_type, "returned value")
-		} else if return_type != T_VOID {
-			compile_error(
-				c,
-				tok.file,
-				tok.line,
-				"This function must return a '%s'",
-				type_name(c, return_type),
-			)
-			return 0
+		if peek(ps) != .Semicolon {
+			value = parse_expr(ps)
 		}
 
-		expect(c, .Semicolon, "';'")
-		return new_stmt(c, Stmt { kind = .Return, expr = value, file = tok.file, line = tok.line })
+		expect(ps, .Semicolon, "';'")
+		return new_ast_stmt(ps, Ast_Stmt { kind = .Return, tok = tok, expr = value })
 
-	case .Kw_Break, .Kw_Continue:
-		advance(c)
+	case .KW_Break, .KW_Continue:
+		advance(ps)
+		expect(ps, .Semicolon, "';'")
+		kind := tok.kind == .KW_Break ? Ast_Stmt_Kind.Break : Ast_Stmt_Kind.Continue
+		return new_ast_stmt(ps, Ast_Stmt { kind = kind, tok = tok })
 
-		if c.loop_depth == 0 && (tok.kind == .Kw_Continue || c.switch_depth == 0) {
-			compile_error(c, tok.file, tok.line, "'%s' can only be used inside a loop", tok.text)
-			return 0
-		}
+	case .KW_Discard:
+		advance(ps)
+		expect(ps, .Semicolon, "';'")
+		return new_ast_stmt(ps, Ast_Stmt { kind = .Discard, tok = tok })
 
-		expect(c, .Semicolon, "';'")
-		return new_stmt(
-			c,
-			Stmt {
-				kind = tok.kind == .Kw_Break ? .Break : .Continue,
-				file = tok.file,
-				line = tok.line,
-			},
-		)
-
-	case .Kw_Discard:
-		advance(c)
-		expect(c, .Semicolon, "';'")
-		mark_fragment_only(c, tok)
-		return new_stmt(c, Stmt { kind = .Discard, file = tok.file, line = tok.line })
-
-	case .Kw_Switch:
-		advance(c)
-		expect(c, .LParen, "'('")
-		selector := parse_expr(c)
-		expect(c, .RParen, "')'")
-		expect(c, .LBrace, "'{'")
-
-		if c.failed {
-			return 0
-		}
-
-		selector_type := c.exprs[selector].type
-
-		if selector_type != T_INT && selector_type != T_UINT {
-			compile_error(
-				c,
-				tok.file,
-				tok.line,
-				"A switch needs an int but got '%s'",
-				type_name(c, selector_type),
-			)
-			return 0
-		}
-
-		push_scope(c)
-		c.switch_depth += 1
-		first := Stmt_Index(0)
-		last := Stmt_Index(0)
-		values := make([dynamic]i64, 0, 8, c.allocator)
+	case .KW_Switch:
+		advance(ps)
+		expect(ps, .LParen, "'('")
+		selector := parse_expr(ps)
+		expect(ps, .RParen, "')'")
+		expect(ps, .LBrace, "'{'")
+		first := Ast_Stmt_Index(0)
+		last := Ast_Stmt_Index(0)
 		has_default := false
 
-		for peek(c) != .RBrace && peek(c) != .EOF && !c.failed {
-			label := c.tokens[c.tok]
-			s: Stmt_Index
-
-			if label.kind == .Kw_Case {
-				advance(c)
-				value := parse_ternary(c)
-				expect(c, .Colon, "':'")
-
-				if c.failed {
-					break
-				}
-
-				if c.exprs[value].kind != .Literal ||
-				   !can_convert(c, c.exprs[value].type, selector_type) {
-					compile_error(
-						c,
-						label.file,
-						label.line,
-						"A case needs a constant of the same type as the switch",
-					)
-					break
-				}
-
-				for v in values {
-					if v == c.exprs[value].ival {
-						compile_error(c, label.file, label.line, "The case %d appears twice", v)
-					}
-				}
-
-				append(&values, c.exprs[value].ival)
-				s = new_stmt(
-					c,
-					Stmt {
-						kind = .Case,
-						expr = make_cast(c, value, selector_type),
-						file = label.file,
-						line = label.line,
-					},
-				)
-			} else if label.kind == .Kw_Default {
-				advance(c)
-				expect(c, .Colon, "':'")
-
-				if has_default {
-					compile_error(c, label.file, label.line, "The switch already has a default")
-				}
-
-				has_default = true
-				s = new_stmt(c, Stmt { kind = .Default, file = label.file, line = label.line })
-			} else {
-				if first == 0 {
-					compile_error(
-						c,
-						label.file,
-						label.line,
-						"A switch must start with 'case' or 'default'",
-					)
-					break
-				}
-
-				s = parse_statement(c)
-			}
-
-			if c.failed || s == 0 {
+		for peek(ps) != .RBrace && peek(ps) != .EOF {
+			if ps.panicking {
+				synchronize(ps)
 				continue
 			}
 
-			if first == 0 {
-				first = s
+			label := ps.tokens[ps.tok]
+			s: Ast_Stmt_Index
+
+			if label.kind == .KW_Case {
+				advance(ps)
+				value := parse_ternary(ps)
+				expect(ps, .Colon, "':'")
+				s = new_ast_stmt(ps, Ast_Stmt { kind = .Case, tok = label, expr = value })
+			} else if label.kind == .KW_Default {
+				advance(ps)
+				expect(ps, .Colon, "':'")
+
+				if has_default {
+					parse_error(ps, label.pos, "The switch already has a default")
+				}
+
+				has_default = true
+				s = new_ast_stmt(ps, Ast_Stmt { kind = .Default, tok = label })
 			} else {
-				c.stmts[last].next = s
+				if first == 0 {
+					parse_error(ps, label.pos, "A switch must start with 'case' or 'default'")
+				}
+
+				s = parse_statement(ps)
 			}
 
-			last = s
-
-			for c.stmts[last].next != 0 {
-				last = c.stmts[last].next
-			}
+			ast_stmt_append(ps, &first, &last, s)
 		}
 
-		close := expect(c, .RBrace, "'}'")
-		c.switch_depth -= 1
-		pop_scope(c)
+		close := expect(ps, .RBrace, "'}'")
 
-		if c.failed {
+		if ps.panicking {
 			return 0
 		}
 
-		if last != 0 && (c.stmts[last].kind == .Case || c.stmts[last].kind == .Default) {
-			compile_error(
-				c,
-				close.file,
-				close.line,
+		last_kind := ps.ast.stmts[last].kind
+
+		if last != 0 && (last_kind == .Case || last_kind == .Default) {
+			parse_error(
+				ps,
+				close.pos,
 				"The last case of the switch has no statements. Add a 'break;'",
 			)
 			return 0
 		}
 
-		return new_stmt(
-			c,
-			Stmt {
-				kind = .Switch,
-				expr = selector,
-				first = first,
-				file = tok.file,
-				line = tok.line,
-			},
+		return new_ast_stmt(
+			ps,
+			Ast_Stmt { kind = .Switch, tok = tok, expr = selector, first = first },
 		)
 
-	case .Kw_Case, .Kw_Default:
-		compile_error(c, tok.file, tok.line, "'%s' can only be used inside a switch", tok.text)
+	case .KW_Case, .KW_Default:
+		parse_error(ps, tok.pos, "'%s' can only be used inside a switch", tok.text)
 		return 0
 
-	case .Kw_Struct:
-		parse_struct(c)
-		return 0
+	case .KW_Struct:
+		return new_ast_stmt(ps, Ast_Stmt { kind = .Struct, tok = tok, index = parse_struct(ps) })
 	}
 
-	if is_declaration_start(c) {
-		s := parse_local_decl(c)
-		expect(c, .Semicolon, "';'")
+	if is_declaration_start(ps) {
+		s := parse_local_decl(ps)
+		expect(ps, .Semicolon, "';'")
 		return s
 	}
 
-	e := parse_expr(c)
-	expect(c, .Semicolon, "';'")
-	return new_stmt(c, Stmt { kind = .Expr, expr = e, file = tok.file, line = tok.line })
+	e := parse_expr(ps)
+	expect(ps, .Semicolon, "';'")
+	return new_ast_stmt(ps, Ast_Stmt { kind = .Expr, tok = tok, expr = e })
 }
 
-mark_fragment_only :: proc(c: ^Compiler, tok: Token) {
-	if c.cur_func == 0 {
-		return
+parse_expr :: proc(ps: ^Parser) -> Ast_Expr_Index {
+	e := parse_assign(ps)
+
+	for peek(ps) == .Comma {
+		tok := advance(ps)
+		r := parse_assign(ps)
+		e = new_ast_expr(ps, Ast_Expr { kind = .Comma, tok = tok, a = e, b = r })
 	}
 
-	f := &c.funcs[c.cur_func]
-
-	if f.fragment_only {
-		return
-	}
-
-	f.fragment_only = true
-	f.fragment_only_file = tok.file
-	f.fragment_only_line = tok.line
-	f.fragment_only_what = tok.text
+	return e
 }
 
-mark_expr :: proc(c: ^Compiler, e: Expr_Index, stage: Stage) {
-	if e == 0 {
-		return
-	}
+parse_assign :: proc(ps: ^Parser) -> Ast_Expr_Index {
+	lhs := parse_ternary(ps)
+	k := peek(ps)
 
-	ex := c.exprs[e]
+	if k >= .Assign && k <= .Shr_Assign {
+		tok := advance(ps)
+		ps.nesting += 1
+		defer ps.nesting -= 1
 
-	if ex.kind == .Var {
-		c.vars[ex.var].used += { stage }
-		v := c.vars[ex.var]
-
-		if v.kind == .Builtin {
-			vertex_only := v.builtin == .Position ||
-			               v.builtin == .Vertex_ID ||
-			               v.builtin == .Instance_ID
-
-			if vertex_only != (stage == .Vertex) {
-				compile_error(c, ex.file, ex.line, "'%s' cannot be used in this stage", v.name)
-			}
+		if nested_too_deeply(ps) {
+			return 0
 		}
 
-		if v.kind == .Global && v.init != 0 && stage not_in v.used_init {
-			c.vars[ex.var].used_init += { stage }
-			mark_expr(c, v.init, stage)
-		}
-
-		return
+		rhs := parse_assign(ps)
+		return new_ast_expr(ps, Ast_Expr { kind = .Assign, tok = tok, a = lhs, b = rhs })
 	}
 
-	if ex.kind == .Call {
-		mark_func(c, ex.func, stage, ex.file, ex.line)
-	}
-
-	mark_expr(c, ex.a, stage)
-	mark_expr(c, ex.b, stage)
-	mark_expr(c, ex.c, stage)
-
-	for i in 0..<ex.args_count {
-		mark_expr(c, c.expr_args[ex.args_start + i], stage)
-	}
+	return lhs
 }
 
-mark_stmt :: proc(c: ^Compiler, first: Stmt_Index, stage: Stage) {
-	s := first
+parse_ternary :: proc(ps: ^Parser) -> Ast_Expr_Index {
+	cond := parse_binary(ps, 1)
 
-	for s != 0 && !c.failed {
-		st := c.stmts[s]
-		mark_expr(c, st.expr, stage)
-		mark_expr(c, st.post, stage)
-		mark_stmt(c, st.first, stage)
-		mark_stmt(c, st.body, stage)
-		mark_stmt(c, st.else_body, stage)
-		s = st.next
+	if peek(ps) != .Question {
+		return cond
 	}
+
+	tok := advance(ps)
+	ps.nesting += 1
+	defer ps.nesting -= 1
+
+	if nested_too_deeply(ps) {
+		return 0
+	}
+
+	a := parse_assign(ps)
+	expect(ps, .Colon, "':'")
+	b := parse_assign(ps)
+	return new_ast_expr(ps, Ast_Expr { kind = .Ternary, tok = tok, a = cond, b = a, c = b })
 }
 
-mark_func :: proc(c: ^Compiler, fi: Func_Index, stage: Stage, file: u16, line: i32) {
-	f := c.funcs[fi]
-
-	if stage in f.visiting {
-		compile_error(
-			c,
-			file,
-			line,
-			"'%s' ends up calling itself, recursion is not allowed",
-			f.name,
-		)
-		return
+binary_precedence :: proc(kind: Token_Kind) -> int {
+	#partial switch kind {
+	case .Or_Or: return 1
+	case .Xor_Xor: return 2
+	case .And_And: return 3
+	case .Pipe: return 4
+	case .Caret: return 5
+	case .Amp: return 6
+	case .Eq_Eq, .Not_Eq: return 7
+	case .Lt, .Gt, .Le, .Ge: return 8
+	case .Shl, .Shr: return 9
+	case .Plus, .Minus: return 10
+	case .Star, .Slash, .Percent: return 11
 	}
 
-	if stage in f.used {
-		return
-	}
-
-	if !f.has_body {
-		compile_error(c, file, line, "The function '%s' is declared but has no body", f.name)
-		return
-	}
-
-	if f.fragment_only && stage == .Vertex {
-		compile_error(
-			c,
-			f.fragment_only_file,
-			f.fragment_only_line,
-			"'%s' only works in the fragment stage, but the function '%s' is used by the vertex " +
-			"stage",
-			f.fragment_only_what,
-			f.name,
-		)
-		return
-	}
-
-	c.funcs[fi].used += { stage }
-	c.funcs[fi].visiting += { stage }
-	mark_stmt(c, f.body, stage)
-	c.funcs[fi].visiting -= { stage }
+	return 0
 }
 
-finish_program :: proc(c: ^Compiler) {
-	for stage in ([2]Stage { .Vertex, .Fragment }) {
-		if c.main_funcs[stage] == 0 {
-			compile_error(
-				c,
-				stage == .Vertex ? 0 : 1,
-				1,
-				"The %s shader has no 'void main()'",
-				stage == .Vertex ? "vertex" : "fragment",
-			)
-			return
+parse_binary :: proc(ps: ^Parser, min_precedence: int) -> Ast_Expr_Index {
+	lhs := parse_unary(ps)
+
+	for {
+		prec := binary_precedence(peek(ps))
+
+		if prec < min_precedence || prec == 0 {
+			break
 		}
 
-		mark_func(c, c.main_funcs[stage], stage, 0, 0)
-
-		if c.failed {
-			return
-		}
+		tok := advance(ps)
+		rhs := parse_binary(ps, prec + 1)
+		lhs = new_ast_expr(ps, Ast_Expr { kind = .Binary, tok = tok, a = lhs, b = rhs })
 	}
 
-	if c.frag_output == 0 {
-		compile_error(
-			c,
-			1,
-			1,
-			"The fragment shader has no output. Declare one such as 'out vec4 final_color;'",
-		)
-		return
+	return lhs
+}
+
+parse_unary :: proc(ps: ^Parser) -> Ast_Expr_Index {
+	ps.nesting += 1
+	defer ps.nesting -= 1
+
+	if nested_too_deeply(ps) {
+		return 0
 	}
 
-	for u in c.uniforms {
-		uniform := c.vars[u]
+	k := peek(ps)
 
-		for v in c.vars {
-			if v.kind != .Global && v.kind != .Input && v.kind != .Output {
-				continue
-			}
-
-			if v.name == uniform.name {
-				compile_error(
-					c,
-					v.file,
-					v.line,
-					"'%s' is also the name of a uniform. Uniforms are shared by the vertex " +
-					"and fragment shader, rename one of them",
-					v.name,
-				)
-				return
-			}
-		}
-
-		for f in c.funcs {
-			if f.name == uniform.name {
-				compile_error(
-					c,
-					f.file,
-					f.line,
-					"'%s' is also the name of a uniform. Uniforms are shared by the vertex " +
-					"and fragment shader, rename one of them",
-					f.name,
-				)
-				return
-			}
-		}
+	if k != .Minus && k != .Plus && k != .Not && k != .Tilde && k != .Inc && k != .Dec {
+		return parse_postfix(ps)
 	}
 
-	offset := 0
+	tok := advance(ps)
+	a := parse_unary(ps)
+	return new_ast_expr(ps, Ast_Expr { kind = .Unary, tok = tok, a = a })
+}
 
-	for u in c.uniforms {
-		size, align := type_std140_layout(c, c.vars[u].type)
-		offset = (offset + align - 1) / align * align
-		c.vars[u].offset = i32(offset)
-		offset += size
-	}
+parse_postfix :: proc(ps: ^Parser) -> Ast_Expr_Index {
+	e := parse_primary(ps)
 
-	if c.uses_frag_coord_flip {
-		offset = (offset + 7) / 8 * 8
-		c.frag_coord_flip_offset = offset
-		offset += 8
-	}
+	for !ps.panicking {
+		k := peek(ps)
 
-	c.constants_size = (offset + 15) / 16 * 16
-	used_locations: bit_set[0..<32]
-
-	for i in c.inputs {
-		v := c.vars[i]
-
-		if v.location == -1 {
+		if k == .LBracket {
+			tok := advance(ps)
+			idx := parse_expr(ps)
+			expect(ps, .RBracket, "']'")
+			e = new_ast_expr(ps, Ast_Expr { kind = .Index, tok = tok, a = e, b = idx })
 			continue
 		}
 
-		if v.location >= 32 || int(v.location) in used_locations {
-			compile_error(
-				c,
-				v.file,
-				v.line,
-				"The location of '%s' is already used or too large",
-				v.name,
-			)
-			return
-		}
+		if k == .Dot {
+			advance(ps)
+			name := expect(ps, .Ident, "a field name")
 
-		used_locations += { int(v.location) }
-	}
-
-	for i, i_idx in c.inputs {
-		v := c.vars[i]
-		semantic_name, semantic_index := dxbc_input_semantic(v.name)
-
-		if len(v.name) - len(semantic_name) > 9 {
-			compile_error(
-				c,
-				v.file,
-				v.line,
-				"The name of the input '%s' ends in too many digits",
-				v.name,
-			)
-			return
-		}
-
-		if len(semantic_name) >= 3 && strings.equal_fold(semantic_name[:3], "sv_") {
-			compile_error(c, v.file, v.line, "Input names can't start with 'SV_'")
-			return
-		}
-
-		for other in c.inputs[:i_idx] {
-			other_name, other_index := dxbc_input_semantic(c.vars[other].name)
-
-			if other_index != semantic_index {
+			if name.text == "length" && peek(ps) == .LParen {
+				advance(ps)
+				expect(ps, .RParen, "')'")
+				e = new_ast_expr(ps, Ast_Expr { kind = .Length, tok = name, a = e })
 				continue
 			}
 
-			if !strings.equal_fold(other_name, semantic_name) {
-				continue
-			}
-
-			compile_error(
-				c,
-				v.file,
-				v.line,
-				"The input '%s' is too similar to the input '%s'. Input names must differ by " +
-				"more than letter case, and a name without a trailing number counts as " +
-				"ending in 0",
-				v.name,
-				c.vars[other].name,
-			)
-			return
-		}
-	}
-
-	next_location := 0
-
-	for i in c.inputs {
-		if c.vars[i].location != -1 {
+			e = new_ast_expr(ps, Ast_Expr { kind = .Field, tok = name, a = e })
 			continue
 		}
 
-		for (next_location in used_locations) {
-			next_location += 1
+		if k == .Inc || k == .Dec {
+			tok := advance(ps)
+			e = new_ast_expr(ps, Ast_Expr { kind = .Postfix, tok = tok, a = e })
+			continue
 		}
 
-		if next_location >= 32 {
-			compile_error(c, c.vars[i].file, c.vars[i].line, "Too many vertex inputs")
+		break
+	}
+
+	return e
+}
+
+parse_args :: proc(ps: ^Parser, e: ^Ast_Expr) {
+	args: [MAX_CALL_ARGS]Ast_Expr_Index
+	count := 0
+
+	if accept(ps, .RParen) {
+		return
+	}
+
+	if peek(ps) == .Ident && ps.tokens[ps.tok].text == "void" && peek_at(ps, 1) == .RParen {
+		advance(ps)
+		advance(ps)
+		return
+	}
+
+	for !ps.panicking {
+		if count >= MAX_CALL_ARGS {
+			t := ps.tokens[ps.tok]
+			parse_error(ps, t.pos, "Too many arguments")
 			return
 		}
 
-		c.vars[i].location = i32(next_location)
-		used_locations += { next_location }
+		args[count] = parse_assign(ps)
+		count += 1
+
+		if accept(ps, .Comma) {
+			continue
+		}
+
+		expect(ps, .RParen, "')'")
+		break
 	}
+
+	e.args_start = i32(len(ps.ast.expr_args))
+	e.args_count = i32(count)
+	append(&ps.ast.expr_args, ..args[:count])
+}
+
+is_array_construct_start :: proc(ps: ^Parser) -> bool {
+	if peek(ps) != .LBracket {
+		return false
+	}
+
+	depth := 0
+	i := 0
+
+	for {
+		#partial switch peek_at(ps, i) {
+		case .LBracket:
+			depth += 1
+
+		case .RBracket:
+			depth -= 1
+
+			if depth == 0 {
+				return peek_at(ps, i + 1) == .LParen
+			}
+
+		case .EOF:
+			return false
+		}
+
+		i += 1
+	}
+}
+
+parse_primary :: proc(ps: ^Parser) -> Ast_Expr_Index {
+	tok := ps.tokens[ps.tok]
+
+	if tok.kind != .Semicolon && tok.kind != .RBrace {
+		advance(ps)
+	}
+
+	#partial switch tok.kind {
+	case .Int_Lit, .Uint_Lit:
+		value, value_ok := parse_int_text(tok.text)
+
+		if !value_ok || value > 0xffffffff {
+			parse_error(ps, tok.pos, "'%s' is not a valid integer", tok.text)
+			return 0
+		}
+
+		if tok.kind == .Uint_Lit {
+			return new_ast_expr(
+				ps,
+				Ast_Expr { kind = .Uint_Literal, tok = tok, ival = i64(u32(value)) },
+			)
+		}
+
+		return new_ast_expr(
+			ps,
+			Ast_Expr { kind = .Int_Literal, tok = tok, ival = i64(i32(u32(value))) },
+		)
+
+	case .Float_Lit:
+		value, value_ok := strconv.parse_f64(tok.text)
+
+		if !value_ok {
+			parse_error(ps, tok.pos, "'%s' is not a valid number", tok.text)
+			return 0
+		}
+
+		return new_ast_expr(
+			ps,
+			Ast_Expr { kind = .Float_Literal, tok = tok, fval = f64(f32(value)) },
+		)
+
+	case .KW_True:
+		return new_ast_expr(ps, Ast_Expr { kind = .Bool_Literal, tok = tok, ival = 1 })
+
+	case .KW_False:
+		return new_ast_expr(ps, Ast_Expr { kind = .Bool_Literal, tok = tok, ival = 0 })
+
+	case .LParen:
+		e := parse_expr(ps)
+		expect(ps, .RParen, "')'")
+		return e
+
+	case .Ident:
+		if is_array_construct_start(ps) {
+			e := Ast_Expr { kind = .Array_Construct, tok = tok }
+			advance(ps)
+
+			if accept(ps, .RBracket) {
+				e.unsized = true
+			} else {
+				e.a = parse_ternary(ps)
+				expect(ps, .RBracket, "']'")
+			}
+
+			expect(ps, .LParen, "'('")
+			parse_args(ps, &e)
+			return new_ast_expr(ps, e)
+		}
+
+		if accept(ps, .LParen) {
+			e := Ast_Expr { kind = .Call, tok = tok }
+			parse_args(ps, &e)
+			return new_ast_expr(ps, e)
+		}
+
+		return new_ast_expr(ps, Ast_Expr { kind = .Name, tok = tok })
+	}
+
+	if tok.kind == .EOF {
+		last := ps.tokens[max(ps.tok - 1, 0)]
+		parse_error(ps, last.pos, "Expected an expression but the file ended")
+		return 0
+	}
+
+	parse_error(ps, tok.pos, "Expected an expression but found '%s'", tok.text)
+	return 0
 }

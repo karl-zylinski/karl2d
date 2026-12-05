@@ -1,4 +1,5 @@
 uniform mat4 view_projection;
+uniform float zero;
 
 bool near(float a, float b) {
 	return abs(a - b) < 0.00001;
@@ -9,41 +10,45 @@ in vec2 uv;
 out vec4 final_color;
 
 bool run_cell(int cell) {
+	int iz = int(zero);
+	uint uz = uint(zero);
+
 	if (cell == 0) {
-		return near(1., 1.0) && near(.5, 0.5) && near(1e3, 1000.0) && near(1.5E-2, 0.015) && near(1e+2, 100.0) && near(2.0f, 2.0) && near(2.5F, 2.5);
+		return near(1. + zero, 1.0) && near(.5 + zero, 0.5) && near(1e3 + zero, 1000.0) && near(1.5E-2 + zero, 0.015) && near(1e+2 + zero, 100.0) && near(2.0f + zero, 2.0) && near(2.5F + zero, 2.5);
 	}
 
 	if (cell == 1) {
-		return 0xFF == 255 && 0xff == 255 && 0x0 == 0 && 0xFFFFFFFF == -1 && 0x80000000u == 2147483648u && 10u == 10U;
+		return 0xFF + iz == 255 && 0xff + iz == 255 && 0x0 + iz == 0 && 0xFFFFFFFF + iz == -1 && 0x80000000u + uz == 2147483648u && 10u + uz == 10U;
 	}
 
 	if (cell == 2) {
-		return 010 == 8 && 0777 == 511 && 0 == 00 && 017u == 15u;
+		return 010 + iz == 8 && 0777 + iz == 511 && iz == 00 && 017u + uz == 15u;
 	}
 
 	if (cell == 3) {
-		return near(3.4028235e38 / 1e38, 3.4028235) && near(1e-30 * 1e30, 1.0) && near(0.000001 * 1000000.0, 1.0);
+		float big = 3.4028235e38 + zero;
+		return big > 3.4028e38 && big - 3.4028e38 < 1e34 && near((1e-30 + zero) * 1e30, 1.0) && near((0.000001 + zero) * 1000000.0, 1.0);
 	}
 
 	if (cell == 4) {
-		return 2147483647 == 0x7FFFFFFF && 4294967295u == 0xFFFFFFFFu && -2147483647 - 1 == int(0x80000000u);
+		return 2147483647 + iz == 0x7FFFFFFF && 4294967295u + uz == 0xFFFFFFFFu && -2147483647 - 1 + iz == int(0x80000000u + uz);
 	}
 
 	if (cell == 5) {
-		return near(1.0e0, 1.0) && near(5E1, 50.0) && near(0.0e0, 0.0) && near(123.456e-1, 12.3456);
+		return near(1.0e0 + zero, 1.0) && near(5E1 + zero, 50.0) && near(0.0e0 + zero, 0.0) && near(123.456e-1 + zero, 12.3456);
 	}
 
 	if (cell == 6) {
-		float a = -1.0;
-		float b = 2.0 - -1.0;
-		float c = - -2.0;
-		int d = -(-3);
-		return near(a, -1.0) && near(b, 3.0) && near(c, 2.0) && d == 3 && near(-a, 1.0) && -(-a) == a;
+		float a = -1.0 + zero;
+		float b = 2.0 - -a;
+		float c = - -(2.0 + zero);
+		int d = -(-(3 + iz));
+		return near(a, -1.0) && near(b, 1.0) && near(c, 2.0) && d == 3 && near(-a, 1.0) && -(-a) == a;
 	}
 
 	if (cell == 7) {
-		float tiny = 1e-7;
-		float huge = 1e20;
+		float tiny = 1e-7 + zero;
+		float huge = 1e20 + zero;
 		return tiny > 0.0 && tiny < 0.000001 && huge > 1e19 && near(huge / 1e20, 1.0);
 	}
 

@@ -64,8 +64,16 @@ int nested(int n) {
 int do_loop(int n) {
 	int i = 0;
 	int sum = 0;
+	int guard = 0;
 
 	do {
+		guard++;
+
+		if (guard > 20) {
+			sum = -1;
+			break;
+		}
+
 		i++;
 
 		if (i == 3) {
@@ -94,7 +102,7 @@ void main() {
 	} else if (cell == 3) {
 		ok = nested(4 + zero) == 6;
 	} else if (cell == 4) {
-		ok = do_loop(5 + zero) == 12;
+		ok = do_loop(5 + zero) == 12 && do_loop(3 + zero) == 3;
 	} else if (cell == 5) {
 		int i = 0;
 		int n = 0;

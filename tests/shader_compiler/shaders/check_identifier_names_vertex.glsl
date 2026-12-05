@@ -15,23 +15,23 @@ struct VS_INPUT {
 const float packoffset = 3.0;
 
 float lerp(float a, float b, float t) {
-	return a + (b - a) * t;
+	return a + (b - a) * t * 2.0;
 }
 
 float frac(float x) {
-	return x - floor(x);
+	return x - floor(x) + 1.0;
 }
 
 float saturate(float x) {
-	return clamp(x, 0.0, 1.0);
+	return clamp(x, 0.0, 2.0);
 }
 
 vec2 mul(mat2 m, vec2 v) {
-	return v * m;
+	return v * m + 1.0;
 }
 
 float rsqrt(float x) {
-	return 1.0 / sqrt(x);
+	return 2.0 / sqrt(x);
 }
 
 in vec3 position;

@@ -2,9 +2,12 @@
 #+private package
 package karl2d_shader_compiler
 
+import "base:runtime"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+
+MAX_NAME_LENGTH :: 1000
 
 Token_Kind :: enum u8 {
 	EOF,
@@ -57,43 +60,40 @@ Token_Kind :: enum u8 {
 	Xor_Assign,
 	Shl_Assign,
 	Shr_Assign,
-	Kw_Const,
-	Kw_Uniform,
-	Kw_In,
-	Kw_Out,
-	Kw_Inout,
-	Kw_Struct,
-	Kw_If,
-	Kw_Else,
-	Kw_For,
-	Kw_While,
-	Kw_Do,
-	Kw_Return,
-	Kw_Break,
-	Kw_Continue,
-	Kw_Discard,
-	Kw_True,
-	Kw_False,
-	Kw_Layout,
-	Kw_Flat,
-	Kw_Smooth,
-	Kw_Noperspective,
-	Kw_Precision,
-	Kw_Highp,
-	Kw_Mediump,
-	Kw_Lowp,
-	Kw_Switch,
-	Kw_Case,
-	Kw_Default,
-	Stage_Vertex,
-	Stage_Fragment,
+	KW_Const,
+	KW_Uniform,
+	KW_In,
+	KW_Out,
+	KW_Inout,
+	KW_Struct,
+	KW_If,
+	KW_Else,
+	KW_For,
+	KW_While,
+	KW_Do,
+	KW_Return,
+	KW_Break,
+	KW_Continue,
+	KW_Discard,
+	KW_True,
+	KW_False,
+	KW_Layout,
+	KW_Flat,
+	KW_Smooth,
+	KW_Noperspective,
+	KW_Precision,
+	KW_Highp,
+	KW_Mediump,
+	KW_Lowp,
+	KW_Switch,
+	KW_Case,
+	KW_Default,
 }
 
 Token :: struct {
 	kind: Token_Kind,
 	known: u8,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 	text: string,
 }
 
@@ -105,8 +105,62 @@ Macro :: struct {
 	body: []Token,
 }
 
-find_macro :: proc(c: ^Compiler, name: string) -> int {
-	for m, m_idx in c.macros {
+Lexer :: struct {
+	temp_allocator: runtime.Allocator,
+	errors: ^[dynamic]Compile_Error,
+	load_include: Load_Include_Proc,
+	stage: Shader_Stage,
+	files: ^[dynamic]Source_File,
+	included: [dynamic]int,
+	macros: [dynamic]Macro,
+	tokens: [dynamic]Token,
+	failed: bool,
+}
+
+lex :: proc(
+	files: ^[dynamic]Source_File,
+	source: []u8,
+	filename: string,
+	stage: Shader_Stage,
+	load_include: Load_Include_Proc,
+	temp_allocator: runtime.Allocator,
+	errors: ^[dynamic]Compile_Error,
+) -> ([]Token, bool) {
+	l := Lexer {
+		temp_allocator = temp_allocator,
+		errors = errors,
+		load_include = load_include,
+		stage = stage,
+		files = files,
+		included = make([dynamic]int, temp_allocator),
+		macros = make([dynamic]Macro, temp_allocator),
+		tokens = make([dynamic]Token, 0, len(source) / 2 + 16, temp_allocator),
+	}
+
+	append(files, Source_File { name = filename, source = source })
+	file_idx := len(files) - 1
+	append(&l.included, file_idx)
+	last_line := lex_file(&l, file_idx)
+
+	if l.failed {
+		return nil, false
+	}
+
+	append(&l.tokens, Token { kind = .EOF, file = u16(file_idx), line = last_line })
+	return l.tokens[:], true
+}
+
+lex_error :: proc(l: ^Lexer, pos: Pos, format: string, args: ..any) {
+	if l.failed {
+		return
+	}
+
+	l.failed = true
+	add_error(l.errors, l.files[:], pos, format, ..args)
+}
+
+find_macro :: proc(l: ^Lexer, name: string) -> int {
+	for m, m_idx in l.macros {
 		if m.ready && m.name == name {
 			return m_idx
 		}
@@ -116,7 +170,7 @@ find_macro :: proc(c: ^Compiler, name: string) -> int {
 }
 
 substitute_macro :: proc(
-	c: ^Compiler,
+	l: ^Lexer,
 	macro: Macro,
 	args: []Token,
 	at: Token,
@@ -124,8 +178,8 @@ substitute_macro :: proc(
 	condition_start: int,
 	nesting: int,
 ) -> ([]Token, []bool) {
-	arg_starts := make([dynamic]int, 0, 8, c.allocator)
-	arg_ends := make([dynamic]int, 0, 8, c.allocator)
+	arg_starts := make([dynamic]int, l.temp_allocator)
+	arg_ends := make([dynamic]int, l.temp_allocator)
 	depth := 0
 	start := 0
 
@@ -147,10 +201,9 @@ substitute_macro :: proc(
 	}
 
 	if len(arg_starts) != len(macro.params) {
-		compile_error(
-			c,
-			at.file,
-			at.line,
+		lex_error(
+			l,
+			at.pos,
 			"The macro '%s' takes %d arguments but got %d",
 			macro.name,
 			len(macro.params),
@@ -159,12 +212,12 @@ substitute_macro :: proc(
 		return nil, nil
 	}
 
-	expanded_args := make([][]Token, len(arg_starts), c.allocator)
+	expanded_args := make([][]Token, len(arg_starts), l.temp_allocator)
 
 	for &expanded, arg_idx in expanded_args {
-		mark := len(c.tokens)
+		mark := len(l.tokens)
 		expand_tokens(
-			c,
+			l,
 			args[arg_starts[arg_idx]:arg_ends[arg_idx]],
 			nil,
 			at,
@@ -172,16 +225,16 @@ substitute_macro :: proc(
 			condition_start == -1 ? -1 : mark,
 			nesting + 1,
 		)
-		expanded = slice.clone(c.tokens[mark:], c.allocator)
-		resize(&c.tokens, mark)
+		expanded = slice.clone(l.tokens[mark:], l.temp_allocator)
+		resize(&l.tokens, mark)
 
-		if c.failed {
+		if l.failed {
 			return nil, nil
 		}
 	}
 
-	result := make([dynamic]Token, 0, len(macro.body) + len(args), c.allocator)
-	verbatim := make([dynamic]bool, 0, len(macro.body) + len(args), c.allocator)
+	result := make([dynamic]Token, 0, len(macro.body) + len(args), l.temp_allocator)
+	verbatim := make([dynamic]bool, 0, len(macro.body) + len(args), l.temp_allocator)
 
 	for t in macro.body {
 		param := -1
@@ -211,7 +264,7 @@ substitute_macro :: proc(
 }
 
 expand_tokens :: proc(
-	c: ^Compiler,
+	l: ^Lexer,
 	tokens: []Token,
 	verbatim: []bool,
 	at: Token,
@@ -219,40 +272,40 @@ expand_tokens :: proc(
 	condition_start: int,
 	depth: int,
 ) {
-	if depth > 256 {
-		compile_error(c, at.file, at.line, "Macros are nested too deeply")
+	if depth > MAX_NESTING {
+		lex_error(l, at.pos, "Macros are nested too deeply")
 		return
 	}
 
 	i := 0
 
-	for i < len(tokens) && !c.failed {
+	for i < len(tokens) && !l.failed {
 		t := tokens[i]
-		m := t.kind == .Ident ? find_macro(c, t.text) : -1
+		m := t.kind == .Ident ? find_macro(l, t.text) : -1
 
 		if m != -1 && slice.contains(active[:], t.text) {
 			m = -1
 		}
 
-		if m != -1 && verbatim != nil && verbatim[i] && !c.macros[m].is_function {
+		if m != -1 && verbatim != nil && verbatim[i] && !l.macros[m].is_function {
 			m = -1
 		}
 
 		if m != -1 && condition_start != -1 {
-			count := len(c.tokens)
+			count := len(l.tokens)
 
-			if count > condition_start && c.tokens[count - 1].text == "defined" {
+			if count > condition_start && l.tokens[count - 1].text == "defined" {
 				m = -1
 			} else if count > condition_start + 1 &&
-			          c.tokens[count - 1].kind == .LParen &&
-			          c.tokens[count - 2].text == "defined" {
+			          l.tokens[count - 1].kind == .LParen &&
+			          l.tokens[count - 2].text == "defined" {
 				m = -1
 			}
 		}
 
-		if m != -1 && !c.macros[m].is_function {
+		if m != -1 && !l.macros[m].is_function {
 			append(active, t.text)
-			expand_tokens(c, c.macros[m].body, nil, at, active, condition_start, depth + 1)
+			expand_tokens(l, l.macros[m].body, nil, at, active, condition_start, depth + 1)
 			pop(active)
 			i += 1
 			continue
@@ -273,9 +326,9 @@ expand_tokens :: proc(
 			}
 
 			if open == 0 {
-				macro := c.macros[m]
+				macro := l.macros[m]
 				body, body_verbatim := substitute_macro(
-					c,
+					l,
 					macro,
 					tokens[i + 2:end - 1],
 					at,
@@ -284,12 +337,12 @@ expand_tokens :: proc(
 					depth,
 				)
 
-				if c.failed {
+				if l.failed {
 					return
 				}
 
 				append(active, macro.name)
-				expand_tokens(c, body, body_verbatim, at, active, condition_start, depth + 1)
+				expand_tokens(l, body, body_verbatim, at, active, condition_start, depth + 1)
 				pop(active)
 				i = end
 				continue
@@ -298,7 +351,7 @@ expand_tokens :: proc(
 
 		t.file = at.file
 		t.line = at.line
-		append(&c.tokens, t)
+		append(&l.tokens, t)
 		i += 1
 	}
 }
@@ -311,72 +364,82 @@ Known_Name :: struct {
 	builtin_var: Builtin_Var,
 }
 
+Name_Table :: [256]string
+
+known_name_table: Name_Table
 known_names: [256]Known_Name
+
+// The 32-bit FNV-1a offset basis, the starting value of the hash.
+NAME_HASH_START :: u32(2166136261)
 
 name_hash_step :: proc "contextless" (hash: u32, ch: u8) -> u32 {
 	return (hash ~ u32(ch)) * 16777619
 }
 
-find_known_name :: proc "contextless" (name: string, hash: u32) -> u8 {
+name_hash :: proc "contextless" (name: string) -> u32 {
+	hash := NAME_HASH_START
+
+	for i in 0..<len(name) {
+		hash = name_hash_step(hash, name[i])
+	}
+
+	return hash
+}
+
+name_table_slot :: proc "contextless" (table: ^Name_Table, name: string, hash: u32) -> u8 {
 	slot := hash % 255 + 1
 
-	for known_names[slot].name != "" {
-		if known_names[slot].name == name {
-			return u8(slot)
-		}
-
+	for table[slot] != "" && table[slot] != name {
 		slot = slot % 255 + 1
 	}
 
-	return 0
+	return u8(slot)
+}
+
+name_table_add :: proc "contextless" (table: ^Name_Table, name: string) {
+	table[name_table_slot(table, name, name_hash(name))] = name
+}
+
+name_table_has :: proc "contextless" (table: ^Name_Table, name: string) -> bool {
+	return table[name_table_slot(table, name, name_hash(name))] != ""
 }
 
 @(init)
 init_known_names :: proc "contextless" () {
 	add :: proc "contextless" (entry: Known_Name) {
-		hash := u32(2166136261)
-
-		for i in 0..<len(entry.name) {
-			hash = name_hash_step(hash, entry.name[i])
-		}
-
-		slot := hash % 255 + 1
-
-		for known_names[slot].name != "" {
-			slot = slot % 255 + 1
-		}
-
+		slot := name_table_slot(&known_name_table, entry.name, name_hash(entry.name))
+		known_name_table[slot] = entry.name
 		known_names[slot] = entry
 	}
 
-	add({ name = "const", kind = .Kw_Const })
-	add({ name = "uniform", kind = .Kw_Uniform })
-	add({ name = "in", kind = .Kw_In })
-	add({ name = "out", kind = .Kw_Out })
-	add({ name = "inout", kind = .Kw_Inout })
-	add({ name = "struct", kind = .Kw_Struct })
-	add({ name = "if", kind = .Kw_If })
-	add({ name = "else", kind = .Kw_Else })
-	add({ name = "for", kind = .Kw_For })
-	add({ name = "while", kind = .Kw_While })
-	add({ name = "do", kind = .Kw_Do })
-	add({ name = "return", kind = .Kw_Return })
-	add({ name = "break", kind = .Kw_Break })
-	add({ name = "continue", kind = .Kw_Continue })
-	add({ name = "discard", kind = .Kw_Discard })
-	add({ name = "true", kind = .Kw_True })
-	add({ name = "false", kind = .Kw_False })
-	add({ name = "layout", kind = .Kw_Layout })
-	add({ name = "flat", kind = .Kw_Flat })
-	add({ name = "smooth", kind = .Kw_Smooth })
-	add({ name = "noperspective", kind = .Kw_Noperspective })
-	add({ name = "precision", kind = .Kw_Precision })
-	add({ name = "highp", kind = .Kw_Highp })
-	add({ name = "mediump", kind = .Kw_Mediump })
-	add({ name = "lowp", kind = .Kw_Lowp })
-	add({ name = "switch", kind = .Kw_Switch })
-	add({ name = "case", kind = .Kw_Case })
-	add({ name = "default", kind = .Kw_Default })
+	add({ name = "const", kind = .KW_Const })
+	add({ name = "uniform", kind = .KW_Uniform })
+	add({ name = "in", kind = .KW_In })
+	add({ name = "out", kind = .KW_Out })
+	add({ name = "inout", kind = .KW_Inout })
+	add({ name = "struct", kind = .KW_Struct })
+	add({ name = "if", kind = .KW_If })
+	add({ name = "else", kind = .KW_Else })
+	add({ name = "for", kind = .KW_For })
+	add({ name = "while", kind = .KW_While })
+	add({ name = "do", kind = .KW_Do })
+	add({ name = "return", kind = .KW_Return })
+	add({ name = "break", kind = .KW_Break })
+	add({ name = "continue", kind = .KW_Continue })
+	add({ name = "discard", kind = .KW_Discard })
+	add({ name = "true", kind = .KW_True })
+	add({ name = "false", kind = .KW_False })
+	add({ name = "layout", kind = .KW_Layout })
+	add({ name = "flat", kind = .KW_Flat })
+	add({ name = "smooth", kind = .KW_Smooth })
+	add({ name = "noperspective", kind = .KW_Noperspective })
+	add({ name = "precision", kind = .KW_Precision })
+	add({ name = "highp", kind = .KW_Highp })
+	add({ name = "mediump", kind = .KW_Mediump })
+	add({ name = "lowp", kind = .KW_Lowp })
+	add({ name = "switch", kind = .KW_Switch })
+	add({ name = "case", kind = .KW_Case })
+	add({ name = "default", kind = .KW_Default })
 	add({ name = "void", kind = .Ident, type = T_VOID })
 	add({ name = "bool", kind = .Ident, type = T_BOOL })
 	add({ name = "int", kind = .Ident, type = T_INT })
@@ -413,6 +476,18 @@ init_known_names :: proc "contextless" () {
 }
 
 
+parse_int_text :: proc(text: string) -> (u64, bool) {
+	if len(text) > 2 && (text[1] == 'x' || text[1] == 'X') {
+		return strconv.parse_u64_of_base(text[2:], 16)
+	}
+
+	if len(text) > 1 && text[0] == '0' {
+		return strconv.parse_u64_of_base(text[1:], 8)
+	}
+
+	return strconv.parse_u64_of_base(text, 10)
+}
+
 is_ident_start :: proc(ch: u8) -> bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
 }
@@ -425,14 +500,14 @@ is_hex_digit :: proc(ch: u8) -> bool {
 	return is_digit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
 }
 
-lex_file :: proc(c: ^Compiler, file_idx: int) {
-	src := c.files[file_idx].source
+lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
+	src := l.files[file_idx].source
 	file := u16(file_idx)
 	line := i32(1)
 	i := 0
 	n := len(src)
 	line_has_token := false
-	active := make([dynamic]string, 0, 8, c.allocator)
+	active := make([dynamic]string, l.temp_allocator)
 	call_start := -1
 	call_depth := 0
 	define_macro := -1
@@ -444,7 +519,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 	condition_line := i32(0)
 
 	for i <= n {
-		if c.failed {
+		if l.failed {
 			return
 		}
 
@@ -456,31 +531,29 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 			line_has_token = false
 
 			if define_macro != -1 {
-				c.macros[define_macro].body = slice.clone(c.tokens[define_start:], c.allocator)
-				c.macros[define_macro].ready = true
-				resize(&c.tokens, define_start)
+				l.macros[define_macro].body = slice.clone(l.tokens[define_start:], l.temp_allocator)
+				l.macros[define_macro].ready = true
+				resize(&l.tokens, define_start)
 				define_macro = -1
 			}
 
 			if condition_start != -1 {
 				if call_start >= condition_start {
-					compile_error(
-						c,
-						file,
-						condition_line,
+					lex_error(
+						l,
+						{ file, condition_line },
 						"The macro call '%s' in #if or #elif is missing a ')'",
-						c.tokens[call_start].text,
+						l.tokens[call_start].text,
 					)
 					return
 				}
 
 				condition_true := eval_condition(
-					c,
-					c.tokens[condition_start:],
-					file,
-					condition_line,
+					l,
+					l.tokens[condition_start:],
+					{ file, condition_line },
 				)
-				resize(&c.tokens, condition_start)
+				resize(&l.tokens, condition_start)
 				condition_start = -1
 
 				if condition_true {
@@ -569,7 +642,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				case "elif":
 					if skip_depth == 1 && skip_can_resume {
 						skip_depth = 0
-						condition_start = len(c.tokens)
+						condition_start = len(l.tokens)
 						condition_line = line
 						line_has_token = true
 						continue
@@ -607,11 +680,11 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				name := string(src[name_start:i])
 
 				if name == "" {
-					compile_error(c, file, line, "Expected a name after #%s", directive)
+					lex_error(l, { file, line }, "Expected a name after #%s", directive)
 					return
 				}
 
-				existing := find_macro(c, name)
+				existing := find_macro(l, name)
 
 				if directive == "ifdef" || directive == "ifndef" {
 					if (existing != -1) == (directive == "ifdef") {
@@ -625,7 +698,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				}
 
 				if existing != -1 {
-					ordered_remove(&c.macros, existing)
+					ordered_remove(&l.macros, existing)
 				}
 
 				if directive == "undef" {
@@ -636,7 +709,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 
 				if i < n && src[i] == '(' {
 					macro.is_function = true
-					params := make([dynamic]string, 0, 4, c.allocator)
+					params := make([dynamic]string, l.temp_allocator)
 					i += 1
 
 					for i < n && src[i] != ')' && src[i] != '\n' {
@@ -652,10 +725,9 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 						}
 
 						if i == param_start {
-							compile_error(
-								c,
-								file,
-								line,
+							lex_error(
+								l,
+								{ file, line },
 								"The parameters of the macro '%s' are not valid",
 								name,
 							)
@@ -666,10 +738,9 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 					}
 
 					if i >= n || src[i] != ')' {
-						compile_error(
-							c,
-							file,
-							line,
+						lex_error(
+							l,
+							{ file, line },
 							"The parameters of the macro '%s' are missing a ')'",
 							name,
 						)
@@ -680,21 +751,21 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 					macro.params = params[:]
 				}
 
-				append(&c.macros, macro)
-				define_macro = len(c.macros) - 1
-				define_start = len(c.tokens)
+				append(&l.macros, macro)
+				define_macro = len(l.macros) - 1
+				define_start = len(l.tokens)
 				line_has_token = true
 				continue
 
 			case "if":
-				condition_start = len(c.tokens)
+				condition_start = len(l.tokens)
 				condition_line = line
 				line_has_token = true
 				continue
 
 			case "elif":
 				if open_conditions == 0 {
-					compile_error(c, file, line, "#elif without #if")
+					lex_error(l, { file, line }, "#elif without #if")
 					return
 				}
 
@@ -709,12 +780,12 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 					i += 1
 				}
 
-				compile_error(c, file, line, "#error%s", string(src[message_start:i]))
+				lex_error(l, { file, line }, "#error%s", string(src[message_start:i]))
 				return
 
 			case "else":
 				if open_conditions == 0 {
-					compile_error(c, file, line, "#else without #if")
+					lex_error(l, { file, line }, "#else without #if")
 					return
 				}
 
@@ -724,7 +795,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 
 			case "endif":
 				if open_conditions == 0 {
-					compile_error(c, file, line, "#endif without #if")
+					lex_error(l, { file, line }, "#endif without #if")
 					return
 				}
 
@@ -736,7 +807,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				}
 
 				if i >= n || src[i] != '"' {
-					compile_error(c, file, line, "Expected a quoted path after #include")
+					lex_error(l, { file, line }, "Expected a quoted path after #include")
 					return
 				}
 
@@ -748,29 +819,27 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				}
 
 				if i >= n || src[i] != '"' {
-					compile_error(c, file, line, "Unterminated #include path")
+					lex_error(l, { file, line }, "Unterminated #include path")
 					return
 				}
 
-				lex_include(c, file_idx, line, string(src[path_start:i]))
+				lex_include(l, file_idx, line, string(src[path_start:i]))
 				i += 1
 
 			case "extension", "pragma":
 
 			case "version":
-				compile_error(
-					c,
-					file,
-					line,
+				lex_error(
+					l,
+					{ file, line },
 					"Remove the #version line. The compiler adds its own for each backend",
 				)
 				return
 
 			case "line":
-				compile_error(
-					c,
-					file,
-					line,
+				lex_error(
+					l,
+					{ file, line },
 					"#%s is not supported. The directives are #include, #define, #undef, #if, " +
 					"#ifdef, #ifndef, #elif, #else, #endif and #error",
 					directive,
@@ -778,7 +847,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				return
 
 			case:
-				compile_error(c, file, line, "Unknown directive #%s", directive)
+				lex_error(l, { file, line }, "Unknown directive #%s", directive)
 				return
 			}
 
@@ -793,7 +862,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 
 		if is_ident_start(ch) {
 			start := i
-			hash := u32(2166136261)
+			hash := NAME_HASH_START
 
 			for i < n && (is_ident_start(src[i]) || is_digit(src[i])) {
 				hash = name_hash_step(hash, src[i])
@@ -801,41 +870,57 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 			}
 
 			text := string(src[start:i])
-			known := find_known_name(text, hash)
+
+			if len(text) > MAX_NAME_LENGTH {
+				lex_error(
+					l,
+					{ file, line },
+					"The name '%s...' is too long, a name can be at most %d characters",
+					text[:32],
+					MAX_NAME_LENGTH,
+				)
+				return
+			}
+
+			known := name_table_slot(&known_name_table, text, hash)
+
+			if known_name_table[known] == "" {
+				known = 0
+			}
+
 			token := Token {
 				kind = known == 0 ? .Ident : known_names[known].kind,
 				known = known,
-				file = file,
-				line = line,
+				pos = { file, line },
 				text = text,
 			}
 			macro := -1
 			collecting := call_start != -1 &&
 			              (condition_start == -1 || call_start >= condition_start)
 
-			if len(c.macros) > 0 && token.kind == .Ident && define_macro == -1 && !collecting {
-				macro = find_macro(c, text)
+			if len(l.macros) > 0 && token.kind == .Ident && define_macro == -1 && !collecting {
+				macro = find_macro(l, text)
 			}
 
 			if macro != -1 && condition_start != -1 {
-				count := len(c.tokens)
+				count := len(l.tokens)
 
-				if count > condition_start && c.tokens[count - 1].text == "defined" {
+				if count > condition_start && l.tokens[count - 1].text == "defined" {
 					macro = -1
 				} else if count > condition_start + 1 &&
-				          c.tokens[count - 1].kind == .LParen &&
-				          c.tokens[count - 2].text == "defined" {
+				          l.tokens[count - 1].kind == .LParen &&
+				          l.tokens[count - 2].text == "defined" {
 					macro = -1
 				}
 			}
 
 			if macro == -1 {
-				append(&c.tokens, token)
+				append(&l.tokens, token)
 				continue
 			}
 
-			if !c.macros[macro].is_function {
-				expand_tokens(c, { token }, nil, token, &active, condition_start, 0)
+			if !l.macros[macro].is_function {
+				expand_tokens(l, { token }, nil, token, &active, condition_start, 0)
 				continue
 			}
 
@@ -855,10 +940,10 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				after += 1
 			}
 
-			append(&c.tokens, token)
+			append(&l.tokens, token)
 
 			if after < n && src[after] == '(' {
-				call_start = len(c.tokens) - 1
+				call_start = len(l.tokens) - 1
 				call_depth = 0
 			}
 
@@ -914,7 +999,7 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 				i += 1
 			}
 
-			append(&c.tokens, Token { kind = kind, file = file, line = line, text = text })
+			append(&l.tokens, Token { kind = kind, pos = { file, line }, text = text })
 			continue
 		}
 
@@ -1061,13 +1146,13 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 			}
 
 		case:
-			compile_error(c, file, line, "Unexpected character '%c'", rune(ch))
+			lex_error(l, { file, line }, "Unexpected character '%c'", rune(ch))
 			return
 		}
 
 		append(
-			&c.tokens,
-			Token { kind = kind, file = file, line = line, text = string(src[i:i + length]) },
+			&l.tokens,
+			Token { kind = kind, pos = { file, line }, text = string(src[i:i + length]) },
 		)
 		i += length
 
@@ -1089,27 +1174,30 @@ lex_file :: proc(c: ^Compiler, file_idx: int) {
 			continue
 		}
 
-		call := slice.clone(c.tokens[call_start:], c.allocator)
-		resize(&c.tokens, call_start)
+		call := slice.clone(l.tokens[call_start:], l.temp_allocator)
+		resize(&l.tokens, call_start)
 		call_start = -1
-		expand_tokens(c, call, nil, call[0], &active, condition_start, 0)
+		expand_tokens(l, call, nil, call[0], &active, condition_start, 0)
 	}
 
 	if open_conditions > 0 || skip_depth > 0 {
-		compile_error(c, file, line, "An #if, #ifdef or #ifndef is missing its #endif")
+		lex_error(l, { file, line }, "An #if, #ifdef or #ifndef is missing its #endif")
 	}
+
+	last_line = line
+	return
 }
 
-lex_include :: proc(c: ^Compiler, from_file: int, line: i32, path: string) {
-	from_name := c.files[from_file].name
+lex_include :: proc(l: ^Lexer, from_file: int, line: i32, path: string) {
+	from_name := l.files[from_file].name
 	dir_end := strings.last_index_any(from_name, "/\\")
 	joined := path
 
 	if dir_end >= 0 {
-		joined = strings.concatenate({ from_name[:dir_end + 1], path }, c.allocator)
+		joined = strings.concatenate({ from_name[:dir_end + 1], path }, l.temp_allocator)
 	}
 
-	parts := make([dynamic]string, 0, 16, c.allocator)
+	parts := make([dynamic]string, l.temp_allocator)
 	part_start := 0
 
 	for i in 0..=len(joined) {
@@ -1135,137 +1223,94 @@ lex_include :: proc(c: ^Compiler, from_file: int, line: i32, path: string) {
 		append(&parts, part)
 	}
 
-	full_path := strings.join(parts[:], "/", c.allocator)
-	root_filename := c.files[from_file].root_filename
-	stage := c.files[from_file].stage
+	full_path := strings.join(parts[:], "/", l.temp_allocator)
 
-	for &f, f_idx in c.files {
-		if f.name != full_path {
-			continue
-		}
-
-		if f.root_filename != root_filename {
-			continue
-		}
-
-		if f.stage != stage {
-			continue
-		}
-
-		if f.included {
+	for f_idx in l.included {
+		if l.files[f_idx].name == full_path {
 			return
 		}
-
-		f.included = true
-		lex_file(c, f_idx)
-		return
 	}
 
-	if c.load_include == nil {
-		compile_error(
-			c,
-			u16(from_file),
-			line,
+	if l.load_include == nil {
+		lex_error(
+			l,
+			{ u16(from_file), line },
 			"Cannot #include \"%s\": no load_include procedure was supplied",
 			path,
 		)
 		return
 	}
 
-	data, data_ok := c.load_include(
+	data, data_ok := l.load_include(
 		full_path,
-		c.files[from_file].name,
-		root_filename,
-		stage,
-		c.allocator,
+		l.files[from_file].name,
+		l.files[l.included[0]].name,
+		l.stage,
+		l.temp_allocator,
 	)
 
 	if !data_ok {
-		compile_error(c, u16(from_file), line, "Cannot read included file \"%s\"", full_path)
+		lex_error(l, { u16(from_file), line }, "Cannot read included file \"%s\"", full_path)
 		return
 	}
 
-	if len(c.files) >= 65535 {
-		compile_error(c, u16(from_file), line, "Too many included files")
+	if len(l.files) >= 65535 {
+		lex_error(l, { u16(from_file), line }, "Too many included files")
 		return
 	}
 
-	append(
-		&c.files,
-		Source_File {
-			name = full_path,
-			source = data,
-			included = true,
-			root_filename = root_filename,
-			stage = stage,
-		},
-	)
-	lex_file(c, len(c.files) - 1)
+	append(l.files, Source_File { name = full_path, source = data })
+	append(&l.included, len(l.files) - 1)
+	lex_file(l, len(l.files) - 1)
 }
 
 Condition_Parser :: struct {
-	c: ^Compiler,
+	l: ^Lexer,
 	tokens: []Token,
-	pos: int,
-	file: u16,
-	line: i32,
+	tok: int,
+	using pos: Pos,
 	unevaluated: int,
 }
 
-eval_condition :: proc(c: ^Compiler, tokens: []Token, file: u16, line: i32) -> bool {
-	p := Condition_Parser { c = c, tokens = tokens, file = file, line = line }
+eval_condition :: proc(l: ^Lexer, tokens: []Token, pos: Pos) -> bool {
+	p := Condition_Parser { l = l, tokens = tokens, pos = pos }
 	value := condition_expr(&p, 0)
 
-	if !c.failed && p.pos < len(tokens) {
-		compile_error(
-			c,
-			file,
-			line,
-			"Unexpected '%s' in the condition of #if or #elif",
-			tokens[p.pos].text,
-		)
+	if !l.failed && p.tok < len(tokens) {
+		lex_error(l, pos, "Unexpected '%s' in the condition of #if or #elif", tokens[p.tok].text)
 	}
 
 	return value != 0
 }
 
 condition_primary :: proc(p: ^Condition_Parser) -> i64 {
-	if p.c.failed {
+	if p.l.failed {
 		return 0
 	}
 
-	if p.pos >= len(p.tokens) {
-		compile_error(p.c, p.file, p.line, "The condition of #if or #elif is incomplete")
+	if p.tok >= len(p.tokens) {
+		lex_error(p.l, p.pos, "The condition of #if or #elif is incomplete")
 		return 0
 	}
 
-	tok := p.tokens[p.pos]
-	p.pos += 1
+	tok := p.tokens[p.tok]
+	p.tok += 1
 
 	#partial switch tok.kind {
 	case .Int_Lit, .Uint_Lit:
-		value: u64
-		value_ok: bool
-
-		if len(tok.text) > 2 && (tok.text[1] == 'x' || tok.text[1] == 'X') {
-			value, value_ok = strconv.parse_u64_of_base(tok.text[2:], 16)
-		} else if len(tok.text) > 1 && tok.text[0] == '0' {
-			value, value_ok = strconv.parse_u64_of_base(tok.text[1:], 8)
-		} else {
-			value, value_ok = strconv.parse_u64_of_base(tok.text, 10)
-		}
+		value, value_ok := parse_int_text(tok.text)
 
 		if !value_ok {
-			compile_error(p.c, p.file, p.line, "'%s' is not a valid integer", tok.text)
+			lex_error(p.l, p.pos, "'%s' is not a valid integer", tok.text)
 			return 0
 		}
 
 		return i64(value)
 
-	case .Kw_True:
+	case .KW_True:
 		return 1
 
-	case .Kw_False:
+	case .KW_False:
 		return 0
 
 	case .Not:
@@ -1283,16 +1328,16 @@ condition_primary :: proc(p: ^Condition_Parser) -> i64 {
 	case .LParen:
 		value := condition_expr(p, 0)
 
-		if p.c.failed {
+		if p.l.failed {
 			return 0
 		}
 
-		if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != .RParen {
-			compile_error(p.c, p.file, p.line, "The condition of #if or #elif is missing a ')'")
+		if p.tok >= len(p.tokens) || p.tokens[p.tok].kind != .RParen {
+			lex_error(p.l, p.pos, "The condition of #if or #elif is missing a ')'")
 			return 0
 		}
 
-		p.pos += 1
+		p.tok += 1
 		return value
 
 	case .Ident:
@@ -1300,43 +1345,43 @@ condition_primary :: proc(p: ^Condition_Parser) -> i64 {
 			return 0
 		}
 
-		has_paren := p.pos < len(p.tokens) && p.tokens[p.pos].kind == .LParen
+		has_paren := p.tok < len(p.tokens) && p.tokens[p.tok].kind == .LParen
 
 		if has_paren {
-			p.pos += 1
+			p.tok += 1
 		}
 
-		if p.pos >= len(p.tokens) ||
-		   p.tokens[p.pos].text == "" ||
-		   !is_ident_start(p.tokens[p.pos].text[0]) {
-			compile_error(p.c, p.file, p.line, "Expected a name after 'defined'")
+		if p.tok >= len(p.tokens) ||
+		   p.tokens[p.tok].text == "" ||
+		   !is_ident_start(p.tokens[p.tok].text[0]) {
+			lex_error(p.l, p.pos, "Expected a name after 'defined'")
 			return 0
 		}
 
-		name := p.tokens[p.pos].text
-		p.pos += 1
+		name := p.tokens[p.tok].text
+		p.tok += 1
 
 		if has_paren {
-			if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != .RParen {
-				compile_error(p.c, p.file, p.line, "'defined(%s' is missing a ')'", name)
+			if p.tok >= len(p.tokens) || p.tokens[p.tok].kind != .RParen {
+				lex_error(p.l, p.pos, "'defined(%s' is missing a ')'", name)
 				return 0
 			}
 
-			p.pos += 1
+			p.tok += 1
 		}
 
-		return find_macro(p.c, name) != -1 ? 1 : 0
+		return find_macro(p.l, name) != -1 ? 1 : 0
 	}
 
-	compile_error(p.c, p.file, p.line, "Unexpected '%s' in the condition of #if or #elif", tok.text)
+	lex_error(p.l, p.pos, "Unexpected '%s' in the condition of #if or #elif", tok.text)
 	return 0
 }
 
 condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 	left := condition_primary(p)
 
-	for !p.c.failed && p.pos < len(p.tokens) {
-		op := p.tokens[p.pos].kind
+	for !p.l.failed && p.tok < len(p.tokens) {
+		op := p.tokens[p.tok].kind
 		precedence := 0
 
 		#partial switch op {
@@ -1361,7 +1406,7 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 			break
 		}
 
-		p.pos += 1
+		p.tok += 1
 
 		if op == .Question {
 			if left == 0 {
@@ -1374,21 +1419,16 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 				p.unevaluated -= 1
 			}
 
-			if p.c.failed {
+			if p.l.failed {
 				return 0
 			}
 
-			if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != .Colon {
-				compile_error(
-					p.c,
-					p.file,
-					p.line,
-					"The condition of #if or #elif has a '?' without a ':'",
-				)
+			if p.tok >= len(p.tokens) || p.tokens[p.tok].kind != .Colon {
+				lex_error(p.l, p.pos, "The condition of #if or #elif has a '?' without a ':'")
 				return 0
 			}
 
-			p.pos += 1
+			p.tok += 1
 
 			if left != 0 {
 				p.unevaluated += 1
@@ -1416,7 +1456,7 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 			p.unevaluated -= 1
 		}
 
-		if p.c.failed {
+		if p.l.failed {
 			return 0
 		}
 
@@ -1440,7 +1480,7 @@ condition_expr :: proc(p: ^Condition_Parser, min_precedence: int) -> i64 {
 
 		case .Slash, .Percent:
 			if right == 0 && p.unevaluated == 0 {
-				compile_error(p.c, p.file, p.line, "The condition of #if or #elif divides by zero")
+				lex_error(p.l, p.pos, "The condition of #if or #elif divides by zero")
 				return 0
 			}
 

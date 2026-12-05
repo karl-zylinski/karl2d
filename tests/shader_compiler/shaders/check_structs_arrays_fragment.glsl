@@ -103,13 +103,13 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 2) {
-		Outer o = Outer(Inner(3, vec2(1.0, 2.0)), float[3](4.0, 5.0, 6.0), false);
+		Outer o = Outer(Inner(3, vec2(1.0, 5.0)), float[3](4.0, 5.0, 6.0), false);
 		o.inner.a = 7 + z;
 		o.inner.b.x += 1.0;
 		o.f[0] = o.f[1] * 2.0;
 		o.inner.b = o.inner.b.yx;
 		o.flag = !o.flag;
-		return o.inner.a == 7 && near(o.inner.b, vec2(2.0, 2.0)) && near(o.f[0], 10.0) && o.flag;
+		return o.inner.a == 7 && near(o.inner.b, vec2(5.0, 2.0)) && near(o.f[0], 10.0) && o.flag;
 	}
 
 	if (cell == 3) {
@@ -184,8 +184,8 @@ bool run_cell(int cell) {
 			squares[i] = i * i + z;
 		}
 
-		Light pair[2] = Light[2](Light(vec3(1.0), 1.0), Light(vec3(2.0), 2.0 * one));
-		return squares[4] == 16 && squares[2] == 4 && near(pair[1].intensity, 2.0) && near(pair[0].color.x, 1.0) && pair.length() == 2;
+		Light pair[2] = Light[2](Light(vec3(1.0, 3.0, 4.0), 1.0), Light(vec3(2.0), 2.0 * one));
+		return squares[4] == 16 && squares[2] == 4 && near(pair[1].intensity, 2.0) && near(pair[0].color.y, 3.0) && near(pair[1].color.y, 2.0) && pair.length() == 2;
 	}
 
 	if (cell == 10) {

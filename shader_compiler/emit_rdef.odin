@@ -9,13 +9,13 @@ rdef_string :: proc(buf: ^[dynamic]u8, str: string) -> u32 {
 	return offset
 }
 
-rdef_type :: proc(c: ^Compiler, buf: ^[dynamic]u8, t: Type_Index) -> u32 {
-	ty := c.types[t]
+rdef_type :: proc(pg: ^Program, buf: ^[dynamic]u8, t: Type_Index) -> u32 {
+	ty := pg.types[t]
 	elements := 0
 
 	if ty.kind == .Array {
 		elements = int(ty.len)
-		ty = c.types[ty.elem]
+		ty = pg.types[ty.elem]
 	}
 
 	class: u16
@@ -46,10 +46,10 @@ rdef_type :: proc(c: ^Compiler, buf: ^[dynamic]u8, t: Type_Index) -> u32 {
 		base = 0
 		rows = 0
 		columns = 0
-		entries := make([][3]u32, len(ty.fields), c.allocator)
+		entries := make([][3]u32, len(ty.fields), pg.temp_allocator)
 
 		for f, f_idx in ty.fields {
-			entries[f_idx] = { rdef_string(buf, f.name), rdef_type(c, buf, f.type), u32(f.offset) }
+			entries[f_idx] = { rdef_string(buf, f.name), rdef_type(pg, buf, f.type), u32(f.offset) }
 		}
 
 		members_offset = u32(len(buf))
@@ -73,16 +73,16 @@ rdef_type :: proc(c: ^Compiler, buf: ^[dynamic]u8, t: Type_Index) -> u32 {
 }
 
 emit_rdef :: proc(
-	c: ^Compiler,
-	stage: Stage,
+	pg: ^Program,
+	stage: Shader_Stage,
 	constants_used: bool,
 	textures_used: bit_set[0..<32],
 ) -> []u8 {
-	buf := make([dynamic]u8, 0, 512, c.allocator)
+	buf := make([dynamic]u8, pg.temp_allocator)
 	resize(&buf, 28)
 	binding_count := constants_used ? 1 : 0
 
-	for t in 0..<len(c.textures) {
+	for t in 0..<len(pg.textures) {
 		if t in textures_used {
 			binding_count += 2
 		}
@@ -92,12 +92,12 @@ emit_rdef :: proc(
 	resize(&buf, len(buf) + binding_count * 32)
 	at := bindings_at
 
-	for t in 0..<len(c.textures) {
+	for t in 0..<len(pg.textures) {
 		if t not_in textures_used {
 			continue
 		}
 
-		sampler_name := rdef_string(&buf, c.vars[c.textures[t]].name)
+		sampler_name := rdef_string(&buf, pg.vars[pg.textures[t]].name)
 		set_u32(buf[:], at, sampler_name)
 		set_u32(buf[:], at + 4, 3)
 		set_u32(buf[:], at + 20, u32(t))
@@ -106,12 +106,12 @@ emit_rdef :: proc(
 		at += 32
 	}
 
-	for t in 0..<len(c.textures) {
+	for t in 0..<len(pg.textures) {
 		if t not_in textures_used {
 			continue
 		}
 
-		texture_name := rdef_string(&buf, c.vars[c.textures[t]].name)
+		texture_name := rdef_string(&buf, pg.vars[pg.textures[t]].name)
 		set_u32(buf[:], at, texture_name)
 		set_u32(buf[:], at + 4, 2)
 		set_u32(buf[:], at + 8, 5)
@@ -131,26 +131,26 @@ emit_rdef :: proc(
 		set_u32(buf[:], at + 24, 1)
 		set_u32(buf[:], at + 28, 1)
 		variables_at := len(buf)
-		resize(&buf, len(buf) + len(c.uniforms) * 24)
+		resize(&buf, len(buf) + len(pg.uniforms) * 24)
 
-		for u, u_idx in c.uniforms {
-			v := c.vars[u]
-			size, _ := type_std140_layout(c, v.type)
+		for u, u_idx in pg.uniforms {
+			v := pg.vars[u]
+			size, _ := type_std140_layout(pg, v.type)
 			var_at := variables_at + u_idx * 24
 			variable_name := rdef_string(&buf, v.name)
 			set_u32(buf[:], var_at, variable_name)
 			set_u32(buf[:], var_at + 4, u32(v.offset))
 			set_u32(buf[:], var_at + 8, u32(size))
 			set_u32(buf[:], var_at + 12, stage in v.used ? 2 : 0)
-			variable_type := rdef_type(c, &buf, v.type)
+			variable_type := rdef_type(pg, &buf, v.type)
 			set_u32(buf[:], var_at + 16, variable_type)
 		}
 
 		block_name := rdef_string(&buf, CONSTANTS_BLOCK_NAME)
 		put_u32(&buf, block_name)
-		put_u32(&buf, u32(len(c.uniforms)))
+		put_u32(&buf, u32(len(pg.uniforms)))
 		put_u32(&buf, u32(variables_at))
-		put_u32(&buf, u32(c.constants_size))
+		put_u32(&buf, u32(pg.constants_size))
 		put_u32(&buf, 0)
 		put_u32(&buf, 0)
 		buffer_at = len(buf) - 24

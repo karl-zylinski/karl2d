@@ -1,0 +1,299 @@
+#+vet explicit-allocators
+#+private package
+package karl2d_shader_compiler
+
+unify_builtin_args :: proc(
+	ch: ^Checker,
+	args: []Expr_Index,
+	float_only: bool,
+	scalar_ok: bit_set[0..<4],
+	tok: Token,
+) -> Type_Index {
+	pg := ch.pg
+	base := float_only ? Scalar.Float : Scalar.Int
+	size := 1
+
+	for a in args {
+		at := pg.exprs[a].type
+		ty := pg.types[at]
+
+		if !type_is_scalar_or_vector(pg, at) || ty.scalar == .Bool {
+			check_error(ch, tok.pos, "'%s' cannot take a '%s'", tok.text, type_name(pg, at))
+			return T_NONE
+		}
+
+		if scalar_rank(ty.scalar) > scalar_rank(base) {
+			base = ty.scalar
+		}
+
+		size = max(size, int(ty.size))
+	}
+
+	for a, a_idx in args {
+		at := pg.exprs[a].type
+		ty := pg.types[at]
+
+		if int(ty.size) != size && !(ty.size == 1 && a_idx in scalar_ok) {
+			check_error(ch, tok.pos, "The arguments of '%s' have different sizes", tok.text)
+			return T_NONE
+		}
+
+		args[a_idx] = make_cast(pg, a, retype(pg, at, base))
+	}
+
+	return type_vec(base, size)
+}
+
+check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: Token) -> Type_Index {
+	pg := ch.pg
+	count := len(args)
+	min_args := 1
+	max_args := 1
+
+	#partial switch b {
+	case .Atan:
+		max_args = 2
+
+	case .Pow, .Mod, .Min, .Max, .Step, .Distance, .Dot, .Cross, .Reflect, .Matrix_Comp_Mult,
+	     .Less_Than, .Less_Than_Equal, .Greater_Than, .Greater_Than_Equal, .Equal, .Not_Equal,
+	     .Texture_Size:
+		min_args = 2
+		max_args = 2
+
+	case .Clamp, .Mix, .Smoothstep, .Refract, .Texture_LOD, .Texel_Fetch:
+		min_args = 3
+		max_args = 3
+
+	case .Texture:
+		min_args = 2
+		max_args = 3
+
+	case .Texture_Grad:
+		min_args = 4
+		max_args = 4
+	}
+
+	if count < min_args || count > max_args {
+		check_error(ch, tok.pos, "'%s' takes %d arguments but got %d", tok.text, min_args, count)
+		return T_NONE
+	}
+
+	switch b {
+	case .None:
+
+	case .Radians, .Degrees, .Sin, .Cos, .Tan, .Asin, .Acos, .Atan, .Sinh, .Cosh, .Tanh, .Pow, .Exp,
+	     .Log, .Exp2, .Log2, .Sqrt, .Inversesqrt, .Floor, .Trunc, .Round, .Ceil, .Fract, .Normalize,
+	     .Reflect, .DFdx, .DFdy, .Fwidth:
+		return unify_builtin_args(ch, args, true, {}, tok)
+
+	case .Length, .Distance, .Dot:
+		if unify_builtin_args(ch, args, true, {}, tok) == T_NONE {
+			return T_NONE
+		}
+
+		return T_FLOAT
+
+	case .Abs, .Sign:
+		t := unify_builtin_args(ch, args, false, {}, tok)
+
+		if pg.types[t].scalar == .Uint {
+			check_error(ch, tok.pos, "'%s' cannot take a '%s'", tok.text, type_name(pg, t))
+			return T_NONE
+		}
+
+		return t
+
+	case .Mod:
+		return unify_builtin_args(ch, args, true, { 1 }, tok)
+
+	case .Min, .Max:
+		return unify_builtin_args(ch, args, false, { 1 }, tok)
+
+	case .Clamp:
+		t := unify_builtin_args(ch, args, false, { 1, 2 }, tok)
+
+		if t == T_NONE {
+			return T_NONE
+		}
+
+		if pg.types[pg.exprs[args[1]].type].size != pg.types[pg.exprs[args[2]].type].size {
+			check_error(ch, tok.pos, "The limits of 'clamp' must have the same size")
+			return T_NONE
+		}
+
+		return t
+
+	case .Mix:
+		selector := pg.types[pg.exprs[args[2]].type]
+
+		if selector.scalar == .Bool {
+			t := unify_builtin_args(ch, args[:2], true, {}, tok)
+
+			if t == T_NONE {
+				return T_NONE
+			}
+
+			if selector.size != pg.types[t].size {
+				check_error(
+					ch,
+					tok.pos,
+					"The selector of 'mix' must have the same size as the values",
+				)
+				return T_NONE
+			}
+
+			return t
+		}
+
+		return unify_builtin_args(ch, args, true, { 2 }, tok)
+
+	case .Step:
+		return unify_builtin_args(ch, args, true, { 0 }, tok)
+
+	case .Smoothstep:
+		t := unify_builtin_args(ch, args, true, { 0, 1 }, tok)
+
+		if t == T_NONE {
+			return T_NONE
+		}
+
+		if pg.types[pg.exprs[args[0]].type].size != pg.types[pg.exprs[args[1]].type].size {
+			check_error(ch, tok.pos, "The edges of 'smoothstep' must have the same size")
+			return T_NONE
+		}
+
+		return t
+
+	case .Cross:
+		t := unify_builtin_args(ch, args, true, {}, tok)
+
+		if t == T_NONE {
+			return T_NONE
+		}
+
+		if t != T_VEC3 {
+			check_error(ch, tok.pos, "'cross' needs two vec3")
+			return T_NONE
+		}
+
+		return t
+
+	case .Refract:
+		t := unify_builtin_args(ch, args[:2], true, {}, tok)
+
+		if t == T_NONE {
+			return T_NONE
+		}
+
+		args[2] = convert_to(ch, args[2], T_FLOAT, "the last argument of 'refract'")
+		return t
+
+	case .Matrix_Comp_Mult, .Transpose, .Inverse, .Determinant:
+		t := pg.exprs[args[0]].type
+
+		if pg.types[t].kind != .Matrix {
+			check_error(ch, tok.pos, "'%s' needs a matrix but got '%s'", tok.text, type_name(pg, t))
+			return T_NONE
+		}
+
+		if count == 2 && pg.exprs[args[1]].type != t {
+			check_error(ch, tok.pos, "'%s' needs two matrices of the same size", tok.text)
+			return T_NONE
+		}
+
+		if b == .Determinant {
+			return T_FLOAT
+		}
+
+		return t
+
+	case .Less_Than, .Less_Than_Equal, .Greater_Than, .Greater_Than_Equal, .Equal, .Not_Equal:
+		ta := pg.exprs[args[0]].type
+		tb := pg.exprs[args[1]].type
+
+		if pg.types[ta].kind != .Vector || pg.types[tb].kind != .Vector {
+			check_error(ch, tok.pos, "'%s' needs two vectors", tok.text)
+			return T_NONE
+		}
+
+		if pg.types[ta].scalar == .Bool {
+			if ta != tb || (b != .Equal && b != .Not_Equal) {
+				check_error(
+					ch,
+					tok.pos,
+					"'%s' cannot take '%s' and '%s'",
+					tok.text,
+					type_name(pg, ta),
+					type_name(pg, tb),
+				)
+				return T_NONE
+			}
+
+			return ta
+		}
+
+		t := unify_builtin_args(ch, args, false, {}, tok)
+
+		if t == T_NONE {
+			return T_NONE
+		}
+
+		return type_vec(.Bool, int(pg.types[t].size))
+
+	case .Any, .All, .Not:
+		t := pg.exprs[args[0]].type
+
+		if pg.types[t].kind != .Vector || pg.types[t].scalar != .Bool {
+			check_error(ch, tok.pos, "'%s' needs a bvec but got '%s'", tok.text, type_name(pg, t))
+			return T_NONE
+		}
+
+		if b == .Not {
+			return t
+		}
+
+		return T_BOOL
+
+	case .Texture, .Texture_LOD, .Texture_Grad, .Texel_Fetch, .Texture_Size:
+		if pg.exprs[args[0]].type != T_SAMPLER_2D {
+			check_error(ch, tok.pos, "The first argument of '%s' must be a sampler2D", tok.text)
+			return T_NONE
+		}
+
+		if b == .Texture_Size {
+			args[1] = convert_to(ch, args[1], T_INT, "the mip level")
+			return T_IVEC2
+		}
+
+		if b == .Texel_Fetch {
+			args[1] = convert_to(ch, args[1], T_IVEC2, "the texel position")
+			args[2] = convert_to(ch, args[2], T_INT, "the mip level")
+			return T_VEC4
+		}
+
+		args[1] = convert_to(ch, args[1], T_VEC2, "the texture coordinate")
+
+		if b == .Texture_Grad {
+			args[2] = convert_to(ch, args[2], T_VEC2, "the x gradient")
+			args[3] = convert_to(ch, args[3], T_VEC2, "the y gradient")
+			return T_VEC4
+		}
+
+		if count == 3 {
+			args[2] = convert_to(
+				ch,
+				args[2],
+				T_FLOAT,
+				b == .Texture ? "the mip bias" : "the mip level",
+			)
+
+			if b == .Texture {
+				record_ref(ch, { .Fragment_Only, i32(b) }, tok.pos)
+			}
+		}
+
+		return T_VEC4
+	}
+
+	return T_NONE
+}

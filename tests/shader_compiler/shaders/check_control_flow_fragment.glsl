@@ -235,7 +235,27 @@ bool run_cell(int cell) {
 			s2 += i2;
 		} while (i2 < 4);
 
-		return s == 6 && s2 == 8;
+		int i3 = z;
+		int s3 = 0;
+		int guard3 = 0;
+
+		do {
+			guard3++;
+
+			if (guard3 > 20) {
+				break;
+			}
+
+			i3++;
+
+			if (i3 == 4) {
+				continue;
+			}
+
+			s3 += i3;
+		} while (i3 < 4);
+
+		return s == 6 && s2 == 8 && s3 == 6 && guard3 == 4;
 	}
 
 	if (cell == 11) {
@@ -305,11 +325,11 @@ bool run_cell(int cell) {
 
 	if (sum != 10) {
 		return false;
-	} else if (n != 5) {
-		return false;
+	} else if (n == 5) {
+		return true;
 	}
 
-	return true;
+	return false;
 }
 
 void main() {

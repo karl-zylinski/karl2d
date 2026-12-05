@@ -43,7 +43,7 @@ bool run_cell(int cell) {
 	if (cell == 2) {
 		bool ok = near(mod(5.5 * one, 2.0), 1.5) && near(mod(-5.5 * one, 2.0), 0.5) && near(mod(5.5 * one, -2.0), -0.5) && near(mod(-5.5 * one, -2.0), -1.5);
 		ok = ok && near(mod(vec2(7.0, -7.0) * one, 3.0), vec2(1.0, 2.0)) && near(mod(vec3(5.0, -5.0, 4.5) * one, vec3(3.0, 3.0, -2.0)), vec3(2.0, 1.0, -1.5));
-		ok = ok && near(mod(6.0 * one, 2.0), 0.0) && near(mod(-6.0 * one, 2.0), 0.0) && near(mod(7, 4), 3.0);
+		ok = ok && near(mod(6.0 * one, 2.0), 0.0) && near(mod(-6.0 * one, 2.0), 0.0) && near(mod(7 * int(one), 4), 3.0);
 		return ok;
 	}
 
@@ -65,7 +65,7 @@ bool run_cell(int cell) {
 		bool ok = near(mix(2.0 * one, 4.0, 0.25), 2.5) && near(mix(vec2(0.0, 10.0) * one, vec2(10.0, 20.0), 0.5), vec2(5.0, 15.0));
 		ok = ok && near(mix(vec3(zero), vec3(10.0), vec3(0.1, 0.5, 1.0)), vec3(1.0, 5.0, 10.0)) && near(mix(vec4(1.0) * one, vec4(3.0), 0.0), vec4(1.0));
 		ok = ok && near(mix(vec2(1.0, 2.0) * one, vec2(3.0, 4.0), bvec2(false, true)), vec2(1.0, 4.0)) && near(mix(5.0 * one, 6.0, false), 5.0) && near(mix(5.0 * one, 6.0, true), 6.0);
-		ok = ok && near(mix(-1.0 * one, 1.0, 0.75), 0.5) && near(mix(1, 3, 0.5), 2.0);
+		ok = ok && near(mix(-1.0 * one, 1.0, 0.75), 0.5) && near(mix(int(one), 3, 0.5), 2.0);
 		return ok;
 	}
 
@@ -95,7 +95,7 @@ bool run_cell(int cell) {
 	if (cell == 10) {
 		float x = clamp(mix(-2.0, 4.0, 0.75 * one), 0.0, 2.0);
 		vec2 y = max(min(vec2(-3.0, 3.0) * one, 1.0), -1.0);
-		return near(x, 2.0) && near(y, vec2(-1.0, 1.0)) && near(abs(sign(-4.0 * one) * 3.0), 3.0);
+		return near(x, 2.0) && near(y, vec2(-1.0, 1.0)) && near(sign(-4.0 * one) * 3.0, -3.0);
 	}
 
 	if (cell == 11) {
@@ -117,7 +117,7 @@ bool run_cell(int cell) {
 		vec2 e0 = vec2(0.0, 2.0);
 		vec2 e1 = vec2(4.0, 6.0);
 		vec2 x = vec2(2.0, 4.0) * one;
-		return near(smoothstep(e0, e1, x), vec2(0.5)) && near(step(e0, x), vec2(1.0)) && near(step(x, e0), vec2(0.0)) && near(clamp(x, e0, e1), x) && near(mix(e0, e1, step(3.0, x)), vec2(0.0, 6.0));
+		return near(smoothstep(e0, e1, x), vec2(0.5)) && near(step(e0, x), vec2(1.0)) && near(step(x, e0), vec2(0.0)) && near(clamp(x, e0, e1), x) && near(clamp(x * 3.0, e0, e1), vec2(4.0, 6.0)) && near(clamp(x - 3.0, e0, e1), vec2(0.0, 2.0)) && near(mix(e0, e1, step(3.0, x)), vec2(0.0, 6.0));
 	}
 
 	return near(fract(10.75 * one), 0.75) && near(mod(10.75 * one, 1.0), 0.75) && near(floor(-0.25 * one), -1.0) && near(ceil(-0.75 * one), 0.0) && near(abs(-0.0 * one), 0.0) && near(round(-0.2 * one), 0.0);

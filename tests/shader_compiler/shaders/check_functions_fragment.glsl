@@ -36,11 +36,11 @@ float twice(float x) {
 }
 
 vec2 twice(vec2 x) {
-	return x * 2.0;
+	return x * 2.0 + 0.5;
 }
 
 int twice(int x) {
-	return x * 2;
+	return x * 2 + 1;
 }
 
 float twice(float x, float y) {
@@ -144,7 +144,7 @@ bool run_cell(int cell) {
 	int z = int(zero);
 
 	if (cell == 0) {
-		return near(twice(1.5 * one), 3.0) && near(twice(vec2(1.0, 2.0) * one), vec2(2.0, 4.0)) && twice(3 + z) == 6 && near(twice(one, 2.0), 6.0) && near(twice(3u), 6.0);
+		return near(twice(1.5 * one), 3.0) && near(twice(vec2(1.0, 2.0) * one), vec2(2.5, 4.5)) && twice(3 + z) == 7 && near(twice(one, 2.0), 6.0) && near(twice(3u), 6.0);
 	}
 
 	if (cell == 1) {
@@ -217,7 +217,7 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 10) {
-		return near(many(one, 1.0, 1.0, 1.0, 1.0, 1.0, 1, 1 + z), 36.0) && near(many(zero, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 2), 16.0);
+		return near(many(one, 2.0, 3.0, 4.0, 5.0, 6.0, 7, 8 + z), 204.0) && near(many(zero, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 2), 16.0);
 	}
 
 	if (cell == 11) {
@@ -239,7 +239,7 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 13) {
-		return near(twice(twice(twice(one))), 8.0) && twice(twice(2 + z)) == 8 && near(twice(twice(vec2(one)).yx), vec2(4.0));
+		return near(twice(twice(twice(one))), 8.0) && twice(twice(2 + z)) == 11 && near(twice(twice(vec2(one, 2.0)).yx), vec2(9.5, 5.5));
 	}
 
 	if (cell == 14) {

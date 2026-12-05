@@ -60,8 +60,10 @@ bool run_cell(int cell) {
 		b.w = true;
 		b[1] = t;
 		ok = ok && b == bvec4(true, true, true, true) && all(b);
-		b.zx = bvec2(f, f);
-		ok = ok && b == bvec4(false, true, false, true);
+		b.zx = bvec2(f, t);
+		ok = ok && b == bvec4(true, true, false, true);
+		b.xz = bvec2(f, t);
+		ok = ok && b == bvec4(false, true, true, true);
 		return ok;
 	}
 
@@ -102,7 +104,7 @@ bool run_cell(int cell) {
 	}
 
 	if (cell == 9) {
-		return ivec3(bvec3(t, f, t)) == ivec3(1, 0, 1) && vec2(bvec2(f, t)) == vec2(0.0, 1.0) && uvec2(bvec2(t)) == uvec2(1u, 1u) && int(t) + int(f) == 1 && float(t) == 1.0;
+		return ivec3(bvec3(t, f, t)) == ivec3(1, 0, 1) && vec2(bvec2(f, t)) == vec2(0.0, 1.0) && uvec2(bvec2(t)) == uvec2(1u, 1u) && int(t) == 1 && int(f) == 0 && float(t) == 1.0;
 	}
 
 	if (cell == 10) {

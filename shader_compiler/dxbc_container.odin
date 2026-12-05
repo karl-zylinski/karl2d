@@ -5,7 +5,7 @@ package karl2d_shader_compiler
 import "base:runtime"
 import "core:math/bits"
 
-Dxbc_Chunk :: struct {
+DXBC_Chunk :: struct {
 	fourcc: string,
 	data: []u8,
 }
@@ -120,7 +120,7 @@ dxbc_checksum :: proc(container: []u8) -> [16]u8 {
 	return result
 }
 
-dxbc_build_container :: proc(chunks: []Dxbc_Chunk, allocator: runtime.Allocator) -> []u8 {
+dxbc_build_container :: proc(chunks: []DXBC_Chunk, allocator: runtime.Allocator) -> []u8 {
 	total := 32 + len(chunks) * 4
 
 	for ch in chunks {

@@ -1413,12 +1413,16 @@ is_cursor_hidden :: proc() -> bool
 // `default_shaders/default_shader_vertex.glsl` is used.
 //
 // The returned `Compiled_Shader` will contain data allocated using `allocator`.
+//
+// If the compilation fails, then the third return value is `false`. The returned slice
+// `[]Shader_Compile_Error` may contain additional information about the failure. The error slice
+// and the strings it contains is only valid during the current frame.
 compile_shader_from_files :: proc(
 	vertex_filename: string,
 	fragment_filename: string,
 	allocator := context.allocator,
 	debug_info := ODIN_DEBUG,
-) -> (Compiled_Shader, bool) #optional_ok
+) -> (Compiled_Shader, []Shader_Compile_Error, bool)
 
 // When an #include is hit, this is run. It should return the contents of the included file. Return
 // false in the second return value if the included file's data could not be located.
@@ -1452,6 +1456,10 @@ Compile_Shader_From_Bytes_Load_Include :: #type proc(
 // called when the compiler hits the include. It will be your job to return the data for the
 // included file. The filenames passed into `vertex_filename`/`fragment_filename` will be sent into
 // `load_include` as `root_filename`.
+//
+// If the compilation fails, then the third return value is `false`. The returned slice
+// `[]Shader_Compile_Error` may contain additional information about the failure. The error slice
+// and the strings it contains is only valid during the current frame.
 compile_shader_from_bytes :: proc(
 	vertex_source: []u8,
 	fragment_source: []u8,
@@ -1460,7 +1468,14 @@ compile_shader_from_bytes :: proc(
 	vertex_filename := "vertex",
 	fragment_filename := "fragment",
 	load_include: Compile_Shader_From_Bytes_Load_Include = nil,
-) -> (Compiled_Shader, bool) #optional_ok
+) -> (Compiled_Shader, []Shader_Compile_Error, bool)
+
+// For getting a string containing all shader compile errors.
+format_shader_compile_errors :: proc(
+	errors: []Shader_Compile_Error,
+	heading: string,
+	allocator := context.temp_allocator,
+) -> string
 
 // Load a shader from a shader compiled using `compile_shader_from_files` or
 // `compile_shader_from_bytes`. You can also directly use the `karl2d/shader_compiler` package to
@@ -1971,6 +1986,7 @@ DEPTH_RANGE_DEFAULT_MAX :: 1
 Shader_Handle :: distinct Handle
 
 Compiled_Shader :: sc.Compiled_Shader
+Shader_Compile_Error :: sc.Compile_Error
 
 // .Vertex or .Fragment
 Shader_Stage :: sc.Shader_Stage

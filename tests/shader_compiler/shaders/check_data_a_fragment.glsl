@@ -74,7 +74,7 @@ void main() {
 		Light l = make_light(2.0);
 		Light k = l;
 		k.kind = 4;
-		ok = near(l.spot.y, 4.0) && l.kind == 3 && k.kind == 4 && l == l && l != k;
+		ok = near(l.spot.y, 4.0) && l.kind == 3 && k.kind == 4 && l == make_light(float(one) * 2.0) && l != k;
 	} else if (cell == 6) {
 		Scene s;
 		s.lights[0] = make_light(1.0);
@@ -101,17 +101,17 @@ void main() {
 		mat2 n = m + mat2(1.0);
 		ok = near(n[0][0], 3.0) && near(n[0][1], 4.0) && near(n[1][0], 6.0) && near(n[1][1], 9.0) && near(m[one][one], 8.0);
 	} else if (cell == 10) {
-		ivec3 a = ivec3(7, -7, 9);
+		ivec3 a = ivec3(7, -7, 9) * one;
 		ivec3 q = a / 2;
-		ivec3 r = a % 4;
-		uvec2 u = uvec2(7u, 9u) / 2u;
-		ok = q == ivec3(3, -3, 4) && r == ivec3(3, -3, 1) && u == uvec2(3u, 4u);
+		ivec3 r = ivec3(7, 6, 9) * one % 4;
+		uvec2 u = uvec2(7u, 9u) * uint(one) / 2u;
+		ok = q == ivec3(3, -3, 4) && r == ivec3(3, 2, 1) && u == uvec2(3u, 4u);
 	} else if (cell == 11) {
-		vec3 v = vec3(vec2(1.0, 2.0), 3.0);
+		vec3 v = vec3(vec2(1.0, 2.0) * float(one), 3.0);
 		vec4 w = vec4(v, 4.0);
 		vec2 t = vec2(w);
 		mat3 m3 = mat3(mat4(2.0));
-		ok = near(w.z, 3.0) && near(t.y, 2.0) && near(m3[2][2], 2.0) && near(m3[2][0], 0.0) && near(vec3(5.0).y, 5.0);
+		ok = near(w.z, 3.0) && near(t.y, 2.0) && near(m3[2][2], 2.0) && near(m3[2][0], 0.0) && near(vec3(5.0 * float(one)).y, 5.0);
 	} else {
 		bvec3 b = lessThan(vec3(1.0, 5.0, 3.0), vec3(2.0));
 		ok = b.x && !b.y && !b.z && any(b) && !all(b) && all(not(bvec2(false)));

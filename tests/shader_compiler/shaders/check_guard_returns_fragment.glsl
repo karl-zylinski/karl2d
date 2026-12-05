@@ -73,6 +73,8 @@ void guard_out(float x, out float result) {
 	result += x;
 }
 
+flat in int vertex_ok;
+
 out vec4 final_color;
 
 void main() {
@@ -85,7 +87,7 @@ void main() {
 	float b;
 	guard_out(z + 3.0, a);
 	guard_out(z + 1.5, b);
-	ok = ok && a == 5.0 && b == 2.5;
+	ok = ok && a == 5.0 && b == 2.5 && vertex_ok == 1;
 
 	if (!ok) {
 		final_color = vec4(1.0, 0.0, 0.0, 1.0);

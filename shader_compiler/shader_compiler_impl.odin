@@ -5,18 +5,15 @@ package karl2d_shader_compiler
 import "base:runtime"
 import "core:fmt"
 
-Stage :: enum u8 {
-	Shared,
-	Vertex,
-	Fragment,
+// Packed so that `Token` stays small, which gives some performance benefit.
+Pos :: struct #packed {
+	file: u16,
+	line: i32,
 }
 
 Source_File :: struct {
 	name: string,
 	source: []u8,
-	included: bool,
-	root_filename: string,
-	stage: Shader_Stage,
 }
 
 Expr_Index :: distinct i32
@@ -49,8 +46,7 @@ Expr :: struct {
 	swizzle_count: u8,
 	swizzle: [4]u8,
 	builtin: Builtin,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 	type: Type_Index,
 	a: Expr_Index,
 	b: Expr_Index,
@@ -60,13 +56,12 @@ Expr :: struct {
 	var: Var_Index,
 	func: Func_Index,
 	field: i32,
-	depth: u16,
 	ival: i64,
 	fval: f64,
 }
 
-MAX_NESTING :: 256
-MAX_EXPR_DEPTH :: 1000
+MAX_NESTING :: 128
+MAX_EXPR_DEPTH :: 96
 
 Stmt_Kind :: enum u8 {
 	None,
@@ -88,8 +83,7 @@ Stmt_Kind :: enum u8 {
 
 Stmt :: struct {
 	kind: Stmt_Kind,
-	file: u16,
-	line: i32,
+	using pos: Pos,
 	next: Stmt_Index,
 	first: Stmt_Index,
 	expr: Expr_Index,
@@ -134,24 +128,20 @@ Var :: struct {
 	name: string,
 	type: Type_Index,
 	kind: Var_Kind,
-	stage: Stage,
+	stages: bit_set[Shader_Stage],
 	is_const: bool,
-	has_const_value: bool,
 	dynamic_index: bool,
 	written: bool,
 	keep_decl: bool,
 	param_qualifier: Param_Qualifier,
 	interpolation: Interpolation,
 	builtin: Builtin_Var,
-	used: bit_set[Stage],
-	used_init: bit_set[Stage],
-	file: u16,
-	line: i32,
+	used: bit_set[Shader_Stage],
+	used_init: bit_set[Shader_Stage],
+	using pos: Pos,
 	location: i32,
 	offset: i32,
 	init: Expr_Index,
-	ival: i64,
-	fval: f64,
 }
 
 Func :: struct {
@@ -159,16 +149,9 @@ Func :: struct {
 	return_type: Type_Index,
 	params: []Var_Index,
 	body: Stmt_Index,
-	stage: Stage,
 	has_body: bool,
-	fragment_only: bool,
-	fragment_only_file: u16,
-	fragment_only_line: i32,
-	fragment_only_what: string,
-	used: bit_set[Stage],
-	visiting: bit_set[Stage],
-	file: u16,
-	line: i32,
+	used: bit_set[Shader_Stage],
+	using pos: Pos,
 }
 
 Decl_Kind :: enum u8 {
@@ -182,16 +165,9 @@ Decl :: struct {
 	index: i32,
 }
 
-Compiler :: struct {
-	allocator: runtime.Allocator,
-	error_allocator: runtime.Allocator,
-	targets: bit_set[Target],
-	options: Compile_Options,
-	load_include: Load_Include_Proc,
-	files: [dynamic]Source_File,
-	tokens: [dynamic]Token,
-	macros: [dynamic]Macro,
-	tok: int,
+Program :: struct {
+	temp_allocator: runtime.Allocator,
+	files: []Source_File,
 	types: [dynamic]Type,
 	exprs: [dynamic]Expr,
 	expr_args: [dynamic]Expr_Index,
@@ -199,53 +175,43 @@ Compiler :: struct {
 	vars: [dynamic]Var,
 	funcs: [dynamic]Func,
 	decls: [dynamic]Decl,
-	scope: [dynamic]Var_Index,
-	scope_marks: [dynamic]int,
-	visible_local_structs: int,
-	stage: Stage,
-	cur_func: Func_Index,
-	loop_depth: int,
-	switch_depth: int,
-	nesting: int,
 	uses_frag_coord_flip: bool,
 	frag_coord_flip_offset: int,
-	main_funcs: [Stage]Func_Index,
+	main_funcs: [Shader_Stage]Func_Index,
+	builtin_vars: [Builtin_Var]Var_Index,
 	uniforms: [dynamic]Var_Index,
 	textures: [dynamic]Var_Index,
 	inputs: [dynamic]Var_Index,
-	varyings: [dynamic]Varying,
+	stage_links: [dynamic]Stage_Link,
 	frag_output: Var_Index,
 	constants_size: int,
-	failed: bool,
-	error: Compile_Error,
 }
 
-Varying :: struct {
+// The link between an output of the vertex stage and the input of a fragment stage (a "varying" in
+// old GLSL terms)
+Stage_Link :: struct {
 	vertex_var: Var_Index,
 	fragment_var: Var_Index,
 }
 
-compile_error :: proc(c: ^Compiler, file: u16, line: i32, format: string, args: ..any) {
-	if c.failed {
+MAX_ERRORS :: 36
+
+add_error :: proc(
+	errors: ^[dynamic]Compile_Error,
+	files: []Source_File,
+	pos: Pos,
+	format: string,
+	args: ..any,
+) {
+	if len(errors) >= MAX_ERRORS {
 		return
 	}
 
-	c.failed = true
-	name := ""
-
-	if int(file) < len(c.files) {
-		name = c.files[file].name
-	}
-
-	c.error = {
-		message = fmt.aprintf(format, ..args, allocator = c.error_allocator),
-		file = fmt.aprint(name, allocator = c.error_allocator),
-		line = int(line),
-	}
-
-	if len(c.tokens) > 0 {
-		c.tok = len(c.tokens) - 1
-	}
+	append(errors, Compile_Error {
+		message = fmt.aprintf(format, ..args, allocator = errors.allocator),
+		file = fmt.aprint(files[pos.file].name, allocator = errors.allocator),
+		line = int(pos.line),
+	})
 }
 
 _compile :: proc(
@@ -259,130 +225,171 @@ _compile :: proc(
 	allocator: runtime.Allocator,
 	temp_allocator: runtime.Allocator,
 	error_allocator: runtime.Allocator,
-) -> (Compiled_Shader, Compile_Error, bool) {
+) -> (Compiled_Shader, []Compile_Error, bool) {
+	errors := make([dynamic]Compile_Error, error_allocator)
+
 	if targets == {} {
-		return nil, { message = "No targets to compile for" }, false
+		append(&errors, Compile_Error { message = "No targets to compile for" })
+		return nil, errors[:], false
 	}
 
-	c := new(Compiler, temp_allocator)
-	c.allocator = temp_allocator
-	c.error_allocator = error_allocator
-	c.targets = targets
-	c.options = options
-	c.load_include = load_include
+	files := make([dynamic]Source_File, temp_allocator)
 
-	source_len := len(vertex_source) + len(fragment_source)
-	c.files = make([dynamic]Source_File, 0, 8, c.allocator)
-	c.macros = make([dynamic]Macro, 0, 16, c.allocator)
-	c.tokens = make([dynamic]Token, 0, source_len / 2 + 16, c.allocator)
-	append(
-		&c.files,
-		Source_File {
-			name = vertex_filename,
-			source = vertex_source,
-			included = true,
-			root_filename = vertex_filename,
-			stage = .Vertex,
-		},
+	vertex_tokens, vertex_lex_ok := lex(
+		&files,
+		vertex_source,
+		vertex_filename,
+		.Vertex,
+		load_include,
+		temp_allocator,
+		&errors,
 	)
-	append(
-		&c.files,
-		Source_File {
-			name = fragment_filename,
-			source = fragment_source,
-			root_filename = fragment_filename,
-			stage = .Fragment,
-		},
+
+	fragment_tokens, fragment_lex_ok := lex(
+		&files,
+		fragment_source,
+		fragment_filename,
+		.Fragment,
+		load_include,
+		temp_allocator,
+		&errors,
 	)
-	append(&c.tokens, Token { kind = .Stage_Vertex, file = 0, line = 1 })
-	lex_file(c, 0)
-	clear(&c.macros)
 
-	for &f in c.files {
-		f.included = false
+	if !vertex_lex_ok || !fragment_lex_ok {
+		return nil, errors[:], false
 	}
 
-	c.files[1].included = true
-	append(&c.tokens, Token { kind = .Stage_Fragment, file = 1, line = 1 })
+	vertex_ast, vertex_parse_ok := parse(vertex_tokens, files[:], temp_allocator, &errors)
+	fragment_ast, fragment_parse_ok := parse(fragment_tokens, files[:], temp_allocator, &errors)
 
-	if !c.failed {
-		lex_file(c, 1)
+	if !vertex_parse_ok || !fragment_parse_ok {
+		return nil, errors[:], false
 	}
 
-	last_line := i32(1)
+	token_count := len(vertex_tokens) + len(fragment_tokens)
 
-	for ch in fragment_source {
-		if ch == '\n' {
-			last_line += 1
-		}
+	pg := Program {
+		temp_allocator = temp_allocator,
+		files = files[:],
+		types = make([dynamic]Type, temp_allocator),
+		exprs = make([dynamic]Expr, 1, token_count * 3 / 4 + 64, temp_allocator),
+		expr_args = make([dynamic]Expr_Index, 0, token_count / 2 + 32, temp_allocator),
+		stmts = make([dynamic]Stmt, 1, token_count / 5 + 32, temp_allocator),
+		vars = make([dynamic]Var, 1, token_count / 8 + 32, temp_allocator),
+		funcs = make([dynamic]Func, 1, token_count / 24 + 16, temp_allocator),
+		decls = make([dynamic]Decl, 0, token_count / 16 + 16, temp_allocator),
+		uniforms = make([dynamic]Var_Index, 0, token_count / 48 + 16, temp_allocator),
+		textures = make([dynamic]Var_Index, temp_allocator),
+		inputs = make([dynamic]Var_Index, temp_allocator),
+		stage_links = make([dynamic]Stage_Link, temp_allocator),
 	}
 
-	append(&c.tokens, Token { kind = .EOF, file = 1, line = last_line })
-	token_count := len(c.tokens)
-	c.types = make([dynamic]Type, 0, 64, c.allocator)
-	c.exprs = make([dynamic]Expr, 1, token_count * 3 / 4 + 64, c.allocator)
-	c.expr_args = make([dynamic]Expr_Index, 0, token_count / 2 + 32, c.allocator)
-	c.stmts = make([dynamic]Stmt, 1, token_count / 5 + 32, c.allocator)
-	c.vars = make([dynamic]Var, 1, token_count / 8 + 32, c.allocator)
-	c.funcs = make([dynamic]Func, 1, token_count / 24 + 16, c.allocator)
-	c.decls = make([dynamic]Decl, 0, token_count / 16 + 16, c.allocator)
-	c.scope = make([dynamic]Var_Index, 0, 128, c.allocator)
-	c.scope_marks = make([dynamic]int, 0, 32, c.allocator)
-	c.uniforms = make([dynamic]Var_Index, 0, token_count / 48 + 16, c.allocator)
-	c.textures = make([dynamic]Var_Index, 0, MAX_TEXTURES, c.allocator)
-	c.inputs = make([dynamic]Var_Index, 0, 8, c.allocator)
-	c.varyings = make([dynamic]Varying, 0, 16, c.allocator)
-	init_types(c)
+	append(&pg.types, Type {})
 
-	if !c.failed {
-		parse_program(c)
+	for t in BUILTIN_TYPES {
+		append(&pg.types, t)
 	}
 
-	if !c.failed && !c.options.no_optimization {
-		optimize_program(c)
+	if !check(&pg, &vertex_ast, &fragment_ast, &errors) {
+		return nil, errors[:], false
 	}
 
-	if !c.failed {
-		finish_program(c)
+	if !options.no_optimization {
+		optimize_program(&pg)
 	}
 
-	if c.failed {
-		return nil, c.error, false
-	}
+	mark_used_func(&pg, pg.main_funcs[.Vertex], .Vertex)
+	mark_used_func(&pg, pg.main_funcs[.Fragment], .Fragment)
 
 	code: [Target]Target_Code
 
-	if .GLSL_330 in c.targets {
-		code[.GLSL_330].vertex = emit_glsl(c, .Vertex, false)
-		code[.GLSL_330].fragment = emit_glsl(c, .Fragment, false)
+	for target in targets {
+		switch target {
+		case .GLSL_330:
+			code[target].vertex = emit_glsl(&pg, .Vertex, false)
+			code[target].fragment = emit_glsl(&pg, .Fragment, false)
+
+		case .GLSL_ES_300:
+			code[target].vertex = emit_glsl(&pg, .Vertex, true)
+			code[target].fragment = emit_glsl(&pg, .Fragment, true)
+
+		case .DXBC:
+			code[target].vertex = emit_dxbc(&pg, .Vertex, options)
+			code[target].fragment = emit_dxbc(&pg, .Fragment, options)
+
+		case .SPIRV:
+			code[target].vertex = emit_spirv(&pg, .Vertex)
+			code[target].fragment = emit_spirv(&pg, .Fragment)
+		}
 	}
 
-	if .GLSL_ES_300 in c.targets {
-		code[.GLSL_ES_300].vertex = emit_glsl(c, .Vertex, true)
-		code[.GLSL_ES_300].fragment = emit_glsl(c, .Fragment, true)
+	bytes := serialize_compiled_shader(&pg, code, targets, allocator)
+	return Compiled_Shader(bytes), nil, true
+}
+
+mark_used_expr :: proc(pg: ^Program, e: Expr_Index, stage: Shader_Stage) {
+	if e == 0 {
+		return
 	}
 
-	if .DXBC in c.targets {
-		code[.DXBC].vertex = emit_dxbc(c, .Vertex)
-		code[.DXBC].fragment = emit_dxbc(c, .Fragment)
+	ex := pg.exprs[e]
+
+	if ex.kind == .Var {
+		pg.vars[ex.var].used += { stage }
+		v := pg.vars[ex.var]
+
+		if v.kind == .Global && v.init != 0 && stage not_in v.used_init {
+			pg.vars[ex.var].used_init += { stage }
+			mark_used_expr(pg, v.init, stage)
+		}
+
+		return
 	}
 
-	if .SPIRV in c.targets {
-		code[.SPIRV].vertex = emit_spirv(c, .Vertex)
-		code[.SPIRV].fragment = emit_spirv(c, .Fragment)
+	if ex.kind == .Call {
+		mark_used_func(pg, ex.func, stage)
 	}
 
-	if c.failed {
-		return nil, c.error, false
+	if ex.kind == .Index &&
+	   pg.exprs[ex.b].kind != .Literal &&
+	   pg.types[pg.exprs[ex.a].type].kind != .Vector {
+		root := pg.exprs[expr_root(pg, ex.a)]
+
+		if root.kind == .Var {
+			pg.vars[root.var].dynamic_index = true
+		}
 	}
 
-	bytes := serialize_compiled_shader(c, code, allocator)
+	mark_used_expr(pg, ex.a, stage)
+	mark_used_expr(pg, ex.b, stage)
+	mark_used_expr(pg, ex.c, stage)
 
-	if c.failed {
-		return nil, c.error, false
+	for i in 0..<ex.args_count {
+		mark_used_expr(pg, pg.expr_args[ex.args_start + i], stage)
+	}
+}
+
+mark_used_stmt :: proc(pg: ^Program, first: Stmt_Index, stage: Shader_Stage) {
+	s := first
+
+	for s != 0 {
+		st := pg.stmts[s]
+		mark_used_expr(pg, st.expr, stage)
+		mark_used_expr(pg, st.post, stage)
+		mark_used_stmt(pg, st.first, stage)
+		mark_used_stmt(pg, st.body, stage)
+		mark_used_stmt(pg, st.else_body, stage)
+		s = st.next
+	}
+}
+
+mark_used_func :: proc(pg: ^Program, fi: Func_Index, stage: Shader_Stage) {
+	if stage in pg.funcs[fi].used {
+		return
 	}
 
-	return Compiled_Shader(bytes), {}, true
+	pg.funcs[fi].used += { stage }
+	mark_used_stmt(pg, pg.funcs[fi].body, stage)
 }
 
 _shader_info_of :: proc(compiled: Compiled_Shader) -> (si: Shader_Info, ok: bool) {

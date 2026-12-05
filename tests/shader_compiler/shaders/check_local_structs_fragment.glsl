@@ -35,7 +35,7 @@ float nested(float x) {
 			float value;
 		};
 
-		Inner i = Inner(2, 10.0);
+		Inner i = Inner(int(x) + 1, 10.0 * x);
 		total += float(i.count) * i.value;
 	}
 
@@ -44,11 +44,11 @@ float nested(float x) {
 			float amount;
 		};
 
-		Step s = Step(1.0);
+		Step s = Step(x);
 		total += s.amount;
 	}
 
-	Inner again = Inner(100.0);
+	Inner again = Inner(100.0 * x);
 	return total + again.value;
 }
 
