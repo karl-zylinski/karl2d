@@ -369,12 +369,15 @@ Name_Table :: [256]string
 known_name_table: Name_Table
 known_names: [256]Known_Name
 
+// The 32-bit FNV-1a offset basis, the starting value of the hash.
+NAME_HASH_START :: u32(2166136261)
+
 name_hash_step :: proc "contextless" (hash: u32, ch: u8) -> u32 {
 	return (hash ~ u32(ch)) * 16777619
 }
 
 name_hash :: proc "contextless" (name: string) -> u32 {
-	hash := u32(2166136261)
+	hash := NAME_HASH_START
 
 	for i in 0..<len(name) {
 		hash = name_hash_step(hash, name[i])
@@ -859,7 +862,7 @@ lex_file :: proc(l: ^Lexer, file_idx: int) -> (last_line: i32) {
 
 		if is_ident_start(ch) {
 			start := i
-			hash := u32(2166136261)
+			hash := NAME_HASH_START
 
 			for i < n && (is_ident_start(src[i]) || is_digit(src[i])) {
 				hash = name_hash_step(hash, src[i])
