@@ -178,7 +178,7 @@ check_qualifiers :: proc(ch: ^Checker, aq: Ast_Qualifiers) -> Qualifiers {
 	}
 
 	tok := ast_expr_start(ch.ast, aq.location)
-	e := check_expr(ch, aq.location)
+	e := check_expr(ch, aq.location).expr
 
 	if ch.failed {
 		return q
@@ -526,7 +526,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 
 	if !b.has_instance {
 		for f, f_idx in fields {
-			declare_global(ch, q, f.type, names[f_idx], 0)
+			declare_global(ch, q, f.type, names[f_idx], {})
 		}
 
 		return
@@ -538,7 +538,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 		type = declare_struct(ch, b.name, fields[:])
 	}
 
-	declare_global(ch, q, type, b.instance, 0)
+	declare_global(ch, q, type, b.instance, {})
 }
 
 check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
@@ -551,7 +551,7 @@ check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 	}
 
 	type, unsized := check_array_suffix(ch, base_type, v.suffix)
-	init: Expr_Index
+	init: Operand
 
 	if v.init != 0 {
 		init = check_expr(ch, v.init)
@@ -562,12 +562,12 @@ check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 	}
 
 	if unsized {
-		if init == 0 || pg.types[pg.exprs[init].type].kind != .Array {
+		if init.expr == 0 || pg.types[pg.exprs[init.expr].type].kind != .Array {
 			check_error(ch, v.name.file, v.name.line, "The array '%s' needs a size", v.name.text)
 			return
 		}
 
-		type = pg.exprs[init].type
+		type = pg.exprs[init.expr].type
 	}
 
 	declare_global(ch, q, type, v.name, init)
@@ -578,10 +578,10 @@ declare_global :: proc(
 	q: Qualifiers,
 	type: Type_Index,
 	name: Token,
-	init_expr: Expr_Index,
+	init_operand: Operand,
 ) {
 	pg := ch.pg
-	init := init_expr
+	init := init_operand.expr
 
 	if type == T_VOID {
 		check_error(ch, name.file, name.line, "'%s' cannot be void", name.text)
@@ -637,7 +637,7 @@ declare_global :: proc(
 			return
 		}
 
-		if init != 0 && !is_const_expr(pg, init) {
+		if init != 0 && init_operand.mode != .Constant {
 			check_error(
 				ch,
 				name.file,
@@ -835,7 +835,7 @@ declare_global :: proc(
 		return
 	}
 
-	if init != 0 && !is_const_expr(pg, init) {
+	if init != 0 && init_operand.mode != .Constant {
 		check_error(
 			ch,
 			name.file,
@@ -873,52 +873,6 @@ set_const_value :: proc(pg: ^Program, v: ^Var, init: Expr_Index) {
 	v.has_const_value = true
 	v.ival = ex.ival
 	v.fval = ex.fval
-}
-
-is_const_expr :: proc(pg: ^Program, e: Expr_Index) -> bool {
-	ex := pg.exprs[e]
-
-	#partial switch ex.kind {
-	case .Literal:
-		return true
-
-	case .Unary:
-		return ex.op != .Inc && ex.op != .Dec && is_const_expr(pg, ex.a)
-
-	case .Binary, .Index, .Field, .Swizzle, .Ternary:
-		if !is_const_expr(pg, ex.a) {
-			return false
-		}
-
-		if ex.b != 0 && !is_const_expr(pg, ex.b) {
-			return false
-		}
-
-		return ex.c == 0 || is_const_expr(pg, ex.c)
-
-	case .Construct, .Builtin_Call:
-		if ex.kind == .Builtin_Call {
-			#partial switch ex.builtin {
-			case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size, .DFdx, .DFdy,
-			     .Fwidth:
-				return false
-			}
-		}
-
-		for i in 0..<ex.args_count {
-			if !is_const_expr(pg, pg.expr_args[ex.args_start + i]) {
-				return false
-			}
-		}
-
-		return true
-
-	case .Var:
-		v := pg.vars[ex.var]
-		return v.is_const && v.kind != .Param && v.init != 0
-	}
-
-	return false
 }
 
 check_function :: proc(ch: ^Checker, f: Ast_Func) {
@@ -1156,9 +1110,12 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 
 	type, unsized := check_array_suffix(ch, base_type, av.suffix)
 	init: Expr_Index
+	init_mode: Operand_Mode
 
 	if av.init != 0 {
-		init = check_expr(ch, av.init)
+		init_operand := check_expr(ch, av.init)
+		init = init_operand.expr
+		init_mode = init_operand.mode
 	}
 
 	if ch.failed {
@@ -1207,7 +1164,7 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 			return 0
 		}
 
-		if !is_const_expr(pg, init) {
+		if init_mode != .Constant {
 			check_error(
 				ch,
 				name.file,
@@ -1232,7 +1189,7 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 check_condition :: proc(ch: ^Checker, e: Ast_Expr_Index, what: string) -> Expr_Index {
 	pg := ch.pg
 	tok := ast_expr_start(ch.ast, e)
-	cond := check_expr(ch, e)
+	cond := check_expr(ch, e).expr
 
 	if ch.failed {
 		return 0
@@ -1278,7 +1235,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 		return 0
 
 	case .Expr:
-		e := check_expr(ch, st.expr)
+		e := check_expr(ch, st.expr).expr
 		return new_stmt(pg, Stmt { kind = .Expr, expr = e, file = tok.file, line = tok.line })
 
 	case .If:
@@ -1318,7 +1275,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 		post: Expr_Index
 
 		if st.post != 0 {
-			post = check_expr(ch, st.post)
+			post = check_expr(ch, st.post).expr
 		}
 
 		ch.loop_depth += 1
@@ -1367,7 +1324,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 		return_type := pg.funcs[ch.cur_func].return_type
 
 		if st.expr != 0 {
-			value = check_expr(ch, st.expr)
+			value = check_expr(ch, st.expr).expr
 
 			if ch.failed {
 				return 0
@@ -1424,7 +1381,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 	pg := ch.pg
 	tok := st.tok
-	selector := check_expr(ch, st.expr)
+	selector := check_expr(ch, st.expr).expr
 
 	if ch.failed {
 		return 0
@@ -1454,7 +1411,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 		s: Stmt_Index
 
 		if label.kind == .Case {
-			value := check_expr(ch, label.expr)
+			value := check_expr(ch, label.expr).expr
 
 			if ch.failed {
 				break
