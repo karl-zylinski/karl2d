@@ -977,6 +977,13 @@ parse_assign :: proc(ps: ^Parser) -> Ast_Expr_Index {
 
 	if k >= .Assign && k <= .Shr_Assign {
 		tok := advance(ps)
+		ps.nesting += 1
+		defer ps.nesting -= 1
+
+		if nested_too_deeply(ps) {
+			return 0
+		}
+
 		rhs := parse_assign(ps)
 		return new_ast_expr(ps, Ast_Expr { kind = .Assign, tok = tok, a = lhs, b = rhs })
 	}
@@ -992,6 +999,13 @@ parse_ternary :: proc(ps: ^Parser) -> Ast_Expr_Index {
 	}
 
 	tok := advance(ps)
+	ps.nesting += 1
+	defer ps.nesting -= 1
+
+	if nested_too_deeply(ps) {
+		return 0
+	}
+
 	a := parse_assign(ps)
 	expect(ps, .Colon, "':'")
 	b := parse_assign(ps)

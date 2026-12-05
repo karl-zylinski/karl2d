@@ -836,6 +836,18 @@ declare_global :: proc(
 			return existing
 		}
 
+		for other in (is_sampler ? pg.uniforms : pg.textures) {
+			if pg.vars[other].name == name.text && ch.stage not_in pg.vars[other].stages {
+				check_error(
+					ch,
+					name.pos,
+					"The uniform '%s' has a different type in the other shader",
+					name.text,
+				)
+				return 0
+			}
+		}
+
 		if is_sampler && len(pg.textures) >= MAX_TEXTURES {
 			check_error(
 				ch,
