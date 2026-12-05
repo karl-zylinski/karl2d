@@ -12,17 +12,22 @@ main :: proc() {
 
 	texture := k2.load_texture_from_file("space.png")
 
-	compiled, errors, ok := k2.compile_shader_from_bytes(
+	shd_compiled, compile_shd_errors, compile_shd_ok := k2.compile_shader_from_bytes(
 		k2.DEFAULT_VERTEX_SHADER,
 		#load("wave_fragment.glsl"),
 		context.temp_allocator,
 	)
 
-	if !ok {
-		panic(k2.format_shader_compile_errors(errors, "Failed compiling shader"))
+	if !compile_shd_ok {
+		panic(k2.format_shader_compile_errors(compile_shd_errors, "Failed compiling shader"))
 	}
 
-	shader := k2.load_shader(compiled)
+	shader, shader_error, shader_ok := k2.load_shader(shd_compiled)
+
+	if !shader_ok {
+		panic(shader_error)
+	}
+
 	seconds_loc := shader.constant_lookup["seconds"]
 	freq_x_loc := shader.constant_lookup["freqX"]
 	freq_y_loc := shader.constant_lookup["freqY"]

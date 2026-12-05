@@ -8,6 +8,7 @@ import gl "vendor:OpenGL"
 import hm "core:container/handle_map"
 import "log"
 import "core:strings"
+import "core:fmt"
 import sc "shader_compiler"
 
 GL_ES :: #config(KARL2D_GL_ES, ODIN_PLATFORM_SUBTARGET == .Android)
@@ -807,6 +808,7 @@ gl_load_shader :: proc(
 	inputs: []Shader_Input,
 ) -> (
 	_handle: Shader_Handle,
+	_err: string,
 	_ok: bool,
 ) {
 	code := si.code[GL_SHADER_FORMAT]
@@ -816,14 +818,24 @@ gl_load_shader :: proc(
 	vs_shader, vs_shader_ok := gl_compile_shader_from_source(code.vertex, gl.Shader_Type.VERTEX_SHADER, err[:], &err_msg)
 
 	if !vs_shader_ok  {
-		log.errorf("Vertex shader failed to compile: %s", err_msg)
+		_err = fmt.aprintf(
+			"Vertex shader failed to compile: %s",
+			err_msg,
+			allocator = frame_allocator,
+		)
+
 		return
 	}
 	
 	fs_shader, fs_shader_ok := gl_compile_shader_from_source(code.fragment, gl.Shader_Type.FRAGMENT_SHADER, err[:], &err_msg)
 
 	if !fs_shader_ok {
-		log.errorf("Fragment shader failed to compile: %s", err_msg)
+		_err = fmt.aprintf(
+			"Fragment shader failed to compile: %s",
+			err_msg,
+			allocator = frame_allocator,
+		)
+
 		gl.DeleteShader(vs_shader)
 		return
 	}
@@ -833,7 +845,7 @@ gl_load_shader :: proc(
 	gl.DeleteShader(fs_shader)
 
 	if !program_ok {
-		log.errorf("Shader failed to link: %s", err_msg)
+		_err = fmt.aprintf("Shader failed to link: %s", err_msg, allocator = frame_allocator)
 		return
 	}
 
@@ -913,11 +925,16 @@ gl_load_shader :: proc(
 
 	shader_handle, shader_add_err := hm.add(&s.shaders, gl_shd)
 	if shader_add_err != nil {
-		log.errorf("Failed to add shader. Error: %v", shader_add_err)
+		_err = fmt.aprintf(
+			"Failed to add shader. Error: %v",
+			shader_add_err,
+			allocator = frame_allocator,
+		)
+
 		return
 	}
 
-	return shader_handle, true
+	return shader_handle, "", true
 }
 
 gl_translate_pixel_format :: proc(f: Pixel_Format) -> GL_Pixel_Format {

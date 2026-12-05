@@ -20,17 +20,23 @@ tex2: k2.Texture
 init :: proc() {
 	k2.init(1080, 1080, "Karl2D Multitexture Example")
 
-	shd_compiled, shd_errors, shd_ok := k2.compile_shader_from_bytes(
+	shd_compiled, compile_shd_errors, compile_shd_ok := k2.compile_shader_from_bytes(
 		k2.DEFAULT_VERTEX_SHADER,
 		#load("multitexture_shader_fragment.glsl"),
 		context.temp_allocator,
 	)
 
-	if !shd_ok {
-		panic(k2.format_shader_compile_errors(shd_errors, "Failed compiling shader"))
+	if !compile_shd_ok {
+		panic(k2.format_shader_compile_errors(compile_shd_errors, "Failed compiling shader"))
 	}
 	
-	shd = k2.load_shader(shd_compiled)
+	shd_error: k2.Load_Shader_Error
+	shd_ok: bool
+	shd, shd_error, shd_ok = k2.load_shader(shd_compiled)
+
+	if !shd_ok {
+		panic(shd_error)
+	}
 	
 	tex1 = k2.load_texture_from_bytes(#load("../basics/sixten.jpg"))
 	tex2 = k2.load_texture_from_bytes(#load("../snake/food.png"))

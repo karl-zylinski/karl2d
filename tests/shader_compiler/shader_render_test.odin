@@ -183,13 +183,14 @@ run_on_device :: proc() {
 			context.temp_allocator,
 			load_include = load_include,
 		)
-		shd, shd_ok := k2.load_shader(compiled)
+		shd, shd_err, shd_ok := k2.load_shader(compiled)
 
 		if !compiled_ok || !shd_ok {
 			log.errorf(
-				"SHADERTEST %s FAILED TO LOAD\n%s",
+				"SHADERTEST %s FAILED TO LOAD\n%s%s",
 				f.name,
 				k2.format_shader_compile_errors(compile_errors, ""),
+				shd_err,
 			)
 			failures += 1
 			continue
@@ -355,11 +356,12 @@ main :: proc() {
 			fragment_path,
 			context.temp_allocator,
 		)
-		shd, shd_ok := k2.load_shader(compiled)
+		shd, shd_err, shd_ok := k2.load_shader(compiled)
 
 		if !compiled_ok || !shd_ok {
 			fmt.printfln("%-32s FAILED TO LOAD", f.name)
 			fmt.println(k2.format_shader_compile_errors(compile_errors, ""))
+			fmt.println(shd_err)
 			failures += 1
 			continue
 		}

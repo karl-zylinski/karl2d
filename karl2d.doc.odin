@@ -1491,13 +1491,15 @@ format_shader_compile_errors :: proc(
 // `input_formats` can in many cases be left default initialized. It is used to specify the format
 // of the vertex shader inputs. By formats this means the format that you pass on the CPU side.
 //
-// The second return value is `true` if the shader was loaded correctly. It's optional to handle
-// this error, it will also be logged. In case of failure, the returned `Shader` will still be
-// possible to use, but setting it does nothing: drawing carries on with the shader already set.
+// The third return value is `true` if the shader was loaded correctly. In that case you'll find an
+// error message in the `Load_Shader_Error` return value. The `Load_Shader_Error` is a string that
+// is only valid during the current frame.
 load_shader :: proc(
 	compiled_shader: Compiled_Shader,
 	input_formats: []Shader_Input_Format = {},
-) -> (Shader, bool) #optional_ok
+) -> (Shader, Load_Shader_Error, bool)
+
+Load_Shader_Error :: string
 
 Shader_Input_Format :: struct {
 	name: string,

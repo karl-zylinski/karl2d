@@ -7,6 +7,7 @@ import d3d11 "vendor:directx/d3d11"
 import dxgi "vendor:directx/dxgi"
 import sc "shader_compiler"
 import "core:strings"
+import "core:fmt"
 import "log"
 import "core:slice"
 import "core:mem"
@@ -1042,6 +1043,7 @@ d3d11_load_shader :: proc(
 	inputs: []Shader_Input,
 ) -> (
 	_handle: Shader_Handle,
+	_err: string,
 	_ok: bool,
 ) {
 	code := si.code[.DXBC]
@@ -1055,6 +1057,12 @@ d3d11_load_shader :: proc(
 	)
 
 	if !d3d11_check(s, err) {
+		_err = fmt.aprintf(
+			"CreateVertexShader failed: 0x%0x",
+			u32(err),
+			allocator = frame_allocator,
+		)
+
 		return
 	}
 
@@ -1081,6 +1089,12 @@ d3d11_load_shader :: proc(
 	)
 
 	if !d3d11_check(s, err) {
+		_err = fmt.aprintf(
+			"CreateInputLayout failed: 0x%0x",
+			u32(err),
+			allocator = frame_allocator,
+		)
+
 		d3d11_release_shader(d3d_shd)
 		return
 	}
@@ -1093,6 +1107,12 @@ d3d11_load_shader :: proc(
 	)
 
 	if !d3d11_check(s, err) {
+		_err = fmt.aprintf(
+			"CreatePixelShader failed: 0x%0x",
+			u32(err),
+			allocator = frame_allocator,
+		)
+
 		d3d11_release_shader(d3d_shd)
 		return
 	}
@@ -1108,7 +1128,12 @@ d3d11_load_shader :: proc(
 		err = s.device->CreateBuffer(&constant_buffer_desc, nil, &d3d_shd.constant_buffer)
 
 		if !d3d11_check(s, err) {
-			log.error("Failed creating constant buffer.")
+			_err = fmt.aprintf(
+				"Failed creating constant buffer: 0x%0x",
+				u32(err),
+				allocator = frame_allocator,
+			)
+
 			d3d11_release_shader(d3d_shd)
 			return
 		}
@@ -1124,12 +1149,12 @@ d3d11_load_shader :: proc(
 	h, h_add_err := hm.add(&s.shaders, d3d_shd)
 
 	if h_add_err != nil {
-		log.errorf("Failed to add shader. Error: %v", h_add_err)
+		_err = fmt.aprintf("Failed to add shader. Error: %v", h_add_err, allocator = frame_allocator)
 		d3d11_release_shader(d3d_shd)
 		return
 	}
 
-	return h, true
+	return h, "", true
 }
 
 d3d11_release_shader :: proc(shd: D3D11_Shader) {

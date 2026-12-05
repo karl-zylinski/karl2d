@@ -131,6 +131,7 @@ Render_Backend_Interface :: struct #all_or_none {
 		inputs: []Shader_Input,
 	) -> (
 		handle: Shader_Handle,
+		err: string,
 		ok: bool,
 	),
 
