@@ -1444,11 +1444,12 @@ draw_line :: proc(start: Vec2, end: Vec2, thickness: f32, color: Color) {
 	d := end - start
 	major := max(abs(d.x), abs(d.y))
 	n := Vec2{0, thickness * 0.5}
-	cap := Vec2{0.5, 0}
+	cap := Vec2{max(0.5, thickness * 0.5), 0}
 
 	if major > 0 {
-		n = Vec2{-d.y, d.x} * (thickness * 0.5 / linalg.length(d))
-		cap = d * (0.5 / major)
+		length := linalg.length(d)
+		n = Vec2{-d.y, d.x} * (thickness * 0.5 / length)
+		cap = d * max(0.5 / major, thickness * 0.5 / length)
 	}
 
 	a := start + 0.5 - cap + s.line_nudge
@@ -1530,7 +1531,7 @@ draw_line_strip :: proc(points: []Vec2, thickness: f32, color: Color, closed := 
 		res: Joint
 
 		if !has_prev {
-			cap := d_out * (0.5 / max(abs(d_out.x), abs(d_out.y)))
+			cap := d_out * max(0.5 / max(abs(d_out.x), abs(d_out.y)), half / len_out)
 			res.out_left = cur - cap + n_out * half
 			res.out_right = cur - cap - n_out * half
 			res.in_left = res.out_left
@@ -1539,7 +1540,7 @@ draw_line_strip :: proc(points: []Vec2, thickness: f32, color: Color, closed := 
 		}
 
 		if !has_next {
-			cap := d_in * (0.5 / max(abs(d_in.x), abs(d_in.y)))
+			cap := d_in * max(0.5 / max(abs(d_in.x), abs(d_in.y)), half / len_in)
 			res.in_left = cur + cap + n_in * half
 			res.in_right = cur + cap - n_in * half
 			res.out_left = res.in_left

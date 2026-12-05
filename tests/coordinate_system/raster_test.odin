@@ -357,14 +357,14 @@ one_pixel_lines_cover_their_pixel_row_and_column :: proc(t: ^testing.T) {
 		)
 
 		thick_ok :=
-			is_covered(thick, 2, 2) &&
-			is_covered(thick, 2, 20) &&
-			!is_covered(thick, 2, 1) &&
-			!is_covered(thick, 2, 21) &&
-			count_covered(thick) == 3 * 19
+			is_covered(thick, 2, 1) &&
+			is_covered(thick, 2, 21) &&
+			!is_covered(thick, 2, 0) &&
+			!is_covered(thick, 2, 22) &&
+			count_covered(thick) == 3 * 21
 
 		testing.expectf(t, thick_ok,
-			"flip_y=%v: a thick line should not grow past its end pixels", flip,
+			"flip_y=%v: a thick line should overshoot its end pixels by half its thickness", flip,
 		)
 
 		free_all(context.temp_allocator)
