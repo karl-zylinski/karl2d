@@ -624,8 +624,14 @@ check_assign :: proc(ch: ^Checker, op_tok: Token, lhs: Operand, rhs: Operand) ->
 		return {}
 	}
 
-	mark_written(pg, lhs.expr)
 	lhs_type := pg.exprs[lhs.expr].type
+
+	if type_contains_sampler(pg, lhs_type) {
+		check_error(ch, op_tok.file, op_tok.line, "A sampler2D cannot be assigned to")
+		return {}
+	}
+
+	mark_written(pg, lhs.expr)
 	value := rhs.expr
 
 	if op_tok.kind == .Assign {
@@ -845,7 +851,7 @@ check_unary :: proc(ch: ^Checker, ex: Ast_Expr) -> Operand {
 		}
 
 		if k == .Plus {
-			return operand
+			return { operand.expr, operand.mode == .Constant ? .Constant : .Value }
 		}
 
 		if ea.kind == .Literal {

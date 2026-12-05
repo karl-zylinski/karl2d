@@ -263,7 +263,8 @@ check_qualifiers :: proc(ch: ^Checker, aq: Ast_Qualifiers) -> Qualifiers {
 
 	ex := ch.pg.exprs[e]
 
-	if ex.kind != .Literal || (ex.type != T_INT && ex.type != T_UINT) || ex.ival < 0 {
+	if ex.kind != .Literal || (ex.type != T_INT && ex.type != T_UINT) || ex.ival < 0 ||
+	   ex.ival > i64(max(i32)) {
 		check_error(ch, tok.file, tok.line, "Expected a constant integer")
 		return q
 	}
@@ -505,23 +506,32 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 	}
 }
 
-share_type :: proc(pg: ^Program, type: Type_Index) {
+share_type :: proc(pg: ^Program, type: Type_Index) -> bool {
 	ty := pg.types[type]
 
 	if ty.kind == .Array {
-		share_type(pg, ty.elem)
-		return
+		return share_type(pg, ty.elem)
 	}
 
 	if ty.kind != .Struct {
-		return
+		return true
+	}
+
+	for t, t_idx in pg.types {
+		if t.kind == .Struct && t.local_name == "" && t.name == ty.name && t_idx != int(type) {
+			return false
+		}
 	}
 
 	pg.types[type].stage = .Shared
 
 	for f in ty.fields {
-		share_type(pg, f.type)
+		if !share_type(pg, f.type) {
+			return false
+		}
 	}
+
+	return true
 }
 
 declare_struct :: proc(ch: ^Checker, name: Token, fields: []Field) -> Type_Index {
@@ -627,6 +637,49 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 			return
 		}
 
+		if b.has_instance {
+			member_ok := true
+
+			if member_type == T_VOID {
+				check_error(
+					ch,
+					member_name.file,
+					member_name.line,
+					"'%s' cannot be void",
+					member_name.text,
+				)
+				member_ok = false
+			} else if is_reserved_name(member_name.text) {
+				check_error(
+					ch,
+					member_name.file,
+					member_name.line,
+					"'%s' cannot be used as a name, GLSL reserves it",
+					member_name.text,
+				)
+				member_ok = false
+			}
+
+			for f in fields {
+				if f.name == member_name.text {
+					check_error(
+						ch,
+						member_name.file,
+						member_name.line,
+						"The member '%s' is already declared",
+						member_name.text,
+					)
+					member_ok = false
+					break
+				}
+			}
+
+			if !member_ok {
+				declare_invalid_uniform_block(ch, b)
+				return
+			}
+		}
+
 		append(&fields, Field { name = member_name.text, type = member_type })
 		append(&names, member_name)
 	}
@@ -653,12 +706,22 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 		return
 	}
 
-	type, is_type := lookup_type(ch, b.name)
+	_, is_type := lookup_type(ch, b.name)
 
-	if !is_type {
-		type = declare_struct(ch, b.name, fields[:])
-		append(&ch.symbols, Symbol { kind = .Type, name = b.name.text, index = i32(type) })
+	if is_type {
+		check_error(
+			ch,
+			b.name.file,
+			b.name.line,
+			"The type '%s' is already declared",
+			b.name.text,
+		)
+		declare_invalid(ch, .Var, b.instance.text)
+		return
 	}
+
+	type := declare_struct(ch, b.name, fields[:])
+	append(&ch.symbols, Symbol { kind = .Type, name = b.name.text, index = i32(type) })
 
 	if type == T_NONE || declare_global(ch, q, type, b.instance, {}) == 0 {
 		declare_invalid(ch, .Var, b.instance.text)
@@ -782,16 +845,16 @@ declare_global :: proc(
 
 	if q.is_uniform {
 		v.kind = .Uniform
-		share_type(pg, type)
 		list := is_sampler ? &pg.textures : &pg.uniforms
 
-		if is_sampler && len(pg.textures) >= MAX_TEXTURES {
+		if !share_type(pg, type) {
 			check_error(
 				ch,
 				name.file,
 				name.line,
-				"Too many textures, a shader can use at most %d",
-				MAX_TEXTURES,
+				"The uniform '%s' uses a struct that has other fields in the other shader. A " +
+				"struct used by a uniform must have the same fields in both shaders",
+				name.text,
 			)
 			return 0
 		}
@@ -861,6 +924,17 @@ declare_global :: proc(
 			pg.vars[existing].stage = .Shared
 			append(&ch.symbols, Symbol { kind = .Var, name = ev.name, index = i32(existing) })
 			return existing
+		}
+
+		if is_sampler && len(pg.textures) >= MAX_TEXTURES {
+			check_error(
+				ch,
+				name.file,
+				name.line,
+				"Too many textures, a shader can use at most %d",
+				MAX_TEXTURES,
+			)
+			return 0
 		}
 
 		idx := declare_var(ch, v)
@@ -1164,7 +1238,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 			continue
 		}
 
-		if existing.has_body || existing.return_type != return_type {
+		if (existing.has_body && f.has_body) || existing.return_type != return_type {
 			check_error(
 				ch,
 				name.file,
@@ -1172,6 +1246,30 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 				"The function '%s' is already declared",
 				name.text,
 			)
+			pop_scope(ch)
+			return
+		}
+
+		for p, p_idx in existing.params {
+			if pg.vars[p].param_qualifier != pg.vars[params[p_idx]].param_qualifier {
+				same = false
+				break
+			}
+		}
+
+		if !same {
+			check_error(
+				ch,
+				name.file,
+				name.line,
+				"The function '%s' is already declared with other 'out' or 'inout' parameters",
+				name.text,
+			)
+			pop_scope(ch)
+			return
+		}
+
+		if existing.has_body {
 			pop_scope(ch)
 			return
 		}
@@ -1622,7 +1720,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 			}
 
 			for v in values {
-				if v == pg.exprs[value].ival {
+				if u32(v) == u32(pg.exprs[value].ival) {
 					check_error(ch, label.tok.file, label.tok.line, "The case %d appears twice", v)
 				}
 			}
@@ -1842,6 +1940,20 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 					"'%s' is also the name of a uniform. Uniforms are shared by the vertex " +
 					"and fragment shader, rename one of them",
 					v.name,
+				)
+				return
+			}
+		}
+
+		for t in pg.types {
+			if t.kind == .Struct && t.local_name == "" && t.name == uniform.name {
+				check_error(
+					ch,
+					uniform.file,
+					uniform.line,
+					"'%s' is also the name of a struct. Uniforms are shared by the vertex " +
+					"and fragment shader, rename one of them",
+					uniform.name,
 				)
 				return
 			}

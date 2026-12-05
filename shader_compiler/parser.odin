@@ -163,6 +163,7 @@ Parser :: struct {
 	nesting: int,
 	failed: bool,
 	panicking: bool,
+	panic_tok: int,
 }
 
 parse :: proc(
@@ -234,6 +235,7 @@ parse_error :: proc(ps: ^Parser, file: u16, line: i32, format: string, args: ..a
 	}
 
 	ps.panicking = true
+	ps.panic_tok = ps.tok
 	add_error(ps.errors, ps.files, file, line, format, ..args)
 
 	if len(ps.errors) >= MAX_ERRORS {
@@ -243,6 +245,11 @@ parse_error :: proc(ps: ^Parser, file: u16, line: i32, format: string, args: ..a
 
 synchronize :: proc(ps: ^Parser) {
 	depth := 0
+
+	if ps.tok > ps.panic_tok && ps.tokens[ps.tok - 1].kind == .Semicolon {
+		ps.panicking = false
+		return
+	}
 
 	for peek(ps) != .EOF {
 		k := peek(ps)
@@ -679,6 +686,10 @@ parse_block :: proc(ps: ^Parser, new_scope: bool) -> Ast_Stmt_Index {
 		for ps.ast.stmts[last].next != 0 {
 			last = ps.ast.stmts[last].next
 		}
+	}
+
+	if peek(ps) == .RBrace {
+		ps.panicking = false
 	}
 
 	expect(ps, .RBrace, "'}'")
@@ -1195,7 +1206,11 @@ is_array_construct_start :: proc(ps: ^Parser) -> bool {
 }
 
 parse_primary :: proc(ps: ^Parser) -> Ast_Expr_Index {
-	tok := advance(ps)
+	tok := ps.tokens[ps.tok]
+
+	if tok.kind != .Semicolon && tok.kind != .RBrace {
+		advance(ps)
+	}
 
 	#partial switch tok.kind {
 	case .Int_Lit, .Uint_Lit:

@@ -63,6 +63,8 @@ T_MAT4 :: Type_Index(20)
 T_SAMPLER_2D :: Type_Index(21)
 T_FIRST_USER :: Type_Index(22)
 
+TYPE_SIZE_LIMIT :: 1 << 30
+
 BUILTIN_TYPES :: []Type {
 	{ kind = .Void, name = "void" },
 	{ kind = .Scalar, scalar = .Bool, size = 1, name = "bool" },
@@ -196,13 +198,13 @@ type_register_count :: proc(pg: ^Program, t: Type_Index) -> int {
 		return int(ty.size)
 
 	case .Array:
-		return int(ty.len) * type_register_count(pg, ty.elem)
+		return min(int(ty.len) * type_register_count(pg, ty.elem), TYPE_SIZE_LIMIT)
 
 	case .Struct:
 		count := 0
 
 		for f in ty.fields {
-			count += type_register_count(pg, f.type)
+			count = min(count + type_register_count(pg, f.type), TYPE_SIZE_LIMIT)
 		}
 
 		return count
@@ -235,7 +237,7 @@ type_std140_layout :: proc(pg: ^Program, t: Type_Index) -> (size: int, align: in
 		return 16 * int(ty.size), 16
 
 	case .Array:
-		return type_array_stride(pg, t) * int(ty.len), 16
+		return min(type_array_stride(pg, t) * int(ty.len), TYPE_SIZE_LIMIT), 16
 
 	case .Struct:
 		offset := 0
@@ -244,7 +246,7 @@ type_std140_layout :: proc(pg: ^Program, t: Type_Index) -> (size: int, align: in
 		for f in ty.fields {
 			field_size, field_align := type_std140_layout(pg, f.type)
 			offset = (offset + field_align - 1) / field_align * field_align
-			offset += field_size
+			offset = min(offset + field_size, TYPE_SIZE_LIMIT)
 			struct_align = max(struct_align, field_align)
 		}
 
