@@ -141,7 +141,8 @@ Texture_Info :: struct {
 }
 
 // Compile a vertex + fragment shader by reading them from a buffer of bytes (for example, a read
-// file).
+// file). Returns `true` in the third return value on success. On failure, the `[]Compile_Error`
+// return value contains a list of errors.
 //
 // `targets` specifies which output formats to use.
 //
@@ -164,7 +165,7 @@ compile :: proc(
 	allocator := context.allocator,
 	temp_allocator := context.temp_allocator,
 	error_allocator := context.temp_allocator,
-) -> (Compiled_Shader, Compile_Error, bool) {
+) -> (Compiled_Shader, []Compile_Error, bool) {
 	return _compile(
 		vertex_source,
 		vertex_filename,

@@ -108,7 +108,10 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 		return unify_builtin_args(ch, args, true, {}, tok)
 
 	case .Length, .Distance, .Dot:
-		unify_builtin_args(ch, args, true, {}, tok)
+		if unify_builtin_args(ch, args, true, {}, tok) == T_NONE {
+			return T_NONE
+		}
+
 		return T_FLOAT
 
 	case .Abs, .Sign:
@@ -137,7 +140,7 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 	case .Clamp:
 		t := unify_builtin_args(ch, args, false, { 1, 2 }, tok)
 
-		if ch.failed {
+		if t == T_NONE {
 			return T_NONE
 		}
 
@@ -154,7 +157,7 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 		if selector.scalar == .Bool {
 			t := unify_builtin_args(ch, args[:2], true, {}, tok)
 
-			if ch.failed {
+			if t == T_NONE {
 				return T_NONE
 			}
 
@@ -179,7 +182,7 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 	case .Smoothstep:
 		t := unify_builtin_args(ch, args, true, { 0, 1 }, tok)
 
-		if ch.failed {
+		if t == T_NONE {
 			return T_NONE
 		}
 
@@ -198,7 +201,7 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 	case .Cross:
 		t := unify_builtin_args(ch, args, true, {}, tok)
 
-		if ch.failed {
+		if t == T_NONE {
 			return T_NONE
 		}
 
@@ -212,7 +215,7 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 	case .Refract:
 		t := unify_builtin_args(ch, args[:2], true, {}, tok)
 
-		if ch.failed {
+		if t == T_NONE {
 			return T_NONE
 		}
 
@@ -279,7 +282,7 @@ check_builtin_call :: proc(ch: ^Checker, b: Builtin, args: []Expr_Index, tok: To
 
 		t := unify_builtin_args(ch, args, false, {}, tok)
 
-		if ch.failed {
+		if t == T_NONE {
 			return T_NONE
 		}
 

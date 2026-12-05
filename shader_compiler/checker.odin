@@ -23,8 +23,8 @@ Checker :: struct {
 	reached_funcs: []bit_set[Stage],
 	visiting_funcs: []bit_set[Stage],
 	reached_inits: []bit_set[Stage],
+	errors: ^[dynamic]Compile_Error,
 	failed: bool,
-	error: Compile_Error,
 }
 
 Symbol_Kind :: enum u8 {
@@ -71,11 +71,11 @@ check :: proc(
 	pg: ^Program,
 	vertex_ast: ^Ast,
 	fragment_ast: ^Ast,
-	error_allocator: runtime.Allocator,
-) -> (Compile_Error, bool) {
+	errors: ^[dynamic]Compile_Error,
+) -> bool {
 	checker := Checker {
 		pg = pg,
-		error_allocator = error_allocator,
+		errors = errors,
 		symbols = make([dynamic]Symbol, 0, 128, pg.allocator),
 		refs = make([dynamic]Ref, 0, 64, pg.allocator),
 		scope_marks = make([dynamic]int, 0, 32, pg.allocator),
@@ -83,30 +83,18 @@ check :: proc(
 
 	ch := &checker
 	check_stage(ch, vertex_ast, .Vertex)
-
-	if !ch.failed {
-		check_stage(ch, fragment_ast, .Fragment)
-	}
+	check_stage(ch, fragment_ast, .Fragment)
 
 	if !ch.failed {
 		check_links(ch, vertex_ast.root_file, fragment_ast.root_file)
 	}
 
-	return ch.error, !ch.failed
+	return !ch.failed
 }
 
 check_error :: proc(ch: ^Checker, file: u16, line: i32, format: string, args: ..any) {
-	if ch.failed {
-		return
-	}
-
 	ch.failed = true
-
-	ch.error = {
-		message = fmt.aprintf(format, ..args, allocator = ch.error_allocator),
-		file = fmt.aprint(ch.pg.files[file].name, allocator = ch.error_allocator),
-		line = int(line),
-	}
+	add_error(ch.errors, ch.pg.files, file, line, format, ..args)
 }
 
 check_stage :: proc(ch: ^Checker, ast: ^Ast, stage: Stage) {
@@ -116,7 +104,7 @@ check_stage :: proc(ch: ^Checker, ast: ^Ast, stage: Stage) {
 	clear(&ch.scope_marks)
 
 	for item in ast.items {
-		if ch.failed {
+		if len(ch.errors) >= MAX_ERRORS {
 			return
 		}
 
@@ -215,18 +203,22 @@ declare_var :: proc(ch: ^Checker, v: Var) -> Var_Index {
 	return idx
 }
 
-lookup_type :: proc(ch: ^Checker, tok: Token) -> Type_Index {
+lookup_type :: proc(ch: ^Checker, tok: Token) -> (Type_Index, bool) {
 	if known_names[tok.known].type != T_NONE {
-		return known_names[tok.known].type
+		return known_names[tok.known].type, true
 	}
 
 	s, found := lookup_symbol(ch, tok.text)
 
 	if found && s.kind == .Type {
-		return Type_Index(s.index)
+		return Type_Index(s.index), true
 	}
 
-	return T_NONE
+	return T_NONE, false
+}
+
+declare_invalid :: proc(ch: ^Checker, kind: Symbol_Kind, name: string) {
+	append(&ch.symbols, Symbol { kind = kind, name = name })
 }
 
 check_qualifiers :: proc(ch: ^Checker, aq: Ast_Qualifiers) -> Qualifiers {
@@ -247,7 +239,7 @@ check_qualifiers :: proc(ch: ^Checker, aq: Ast_Qualifiers) -> Qualifiers {
 	tok := ast_expr_start(ch.ast, aq.location)
 	e := check_expr(ch, aq.location).expr
 
-	if ch.failed {
+	if e == 0 {
 		return q
 	}
 
@@ -265,9 +257,9 @@ check_qualifiers :: proc(ch: ^Checker, aq: Ast_Qualifiers) -> Qualifiers {
 check_type :: proc(ch: ^Checker, t: Ast_Type) -> Type_Index {
 	pg := ch.pg
 	tok := t.name
-	type := lookup_type(ch, tok)
+	type, is_type := lookup_type(ch, tok)
 
-	if type == T_NONE {
+	if !is_type {
 		if is_unsupported_type_name(tok.text) {
 			check_error(ch, tok.file, tok.line, "The type '%s' is not supported", tok.text)
 		} else {
@@ -277,8 +269,17 @@ check_type :: proc(ch: ^Checker, t: Ast_Type) -> Type_Index {
 		return T_NONE
 	}
 
+	if type == T_NONE {
+		return T_NONE
+	}
+
 	if t.size != 0 {
 		length := check_const_int(ch, t.size, "an array size")
+
+		if length == 0 {
+			return T_NONE
+		}
+
 		type = type_array(pg, type, length)
 	}
 
@@ -327,7 +328,7 @@ check_array_suffix :: proc(
 ) -> (result: Type_Index, unsized: bool) {
 	pg := ch.pg
 
-	if !suffix.present {
+	if !suffix.present || type == T_NONE {
 		return type, false
 	}
 
@@ -337,10 +338,15 @@ check_array_suffix :: proc(
 
 	if pg.types[type].kind == .Array {
 		check_error(ch, suffix.tok.file, suffix.tok.line, "Arrays of arrays are not supported")
-		return type, false
+		return T_NONE, false
 	}
 
 	length := check_const_int(ch, suffix.size, "an array size")
+
+	if length == 0 {
+		return T_NONE, false
+	}
+
 	return type_array(pg, type, length), false
 }
 
@@ -356,6 +362,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 			"'%s' cannot be used as a name, GLSL reserves it",
 			name.text,
 		)
+		declare_invalid(ch, .Type, name.text)
 		return
 	}
 
@@ -372,14 +379,10 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 		field := ch.ast.vars[s.fields_start + i]
 		field_name := field.name
 		field_base := check_type(ch, field.type)
-
-		if ch.failed {
-			return
-		}
-
 		field_type, unsized := check_array_suffix(ch, field_base, field.suffix)
 
-		if ch.failed {
+		if field_type == T_NONE {
+			declare_invalid(ch, .Type, name.text)
 			return
 		}
 
@@ -391,6 +394,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 				"The field '%s' has a type that cannot be used in a struct",
 				field_name.text,
 			)
+			declare_invalid(ch, .Type, name.text)
 			return
 		}
 
@@ -402,6 +406,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 				"'%s' cannot be used as a name, GLSL reserves it",
 				field_name.text,
 			)
+			declare_invalid(ch, .Type, name.text)
 			return
 		}
 
@@ -414,6 +419,7 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 					"The field '%s' is already declared",
 					field_name.text,
 				)
+				declare_invalid(ch, .Type, name.text)
 				return
 			}
 		}
@@ -423,11 +429,16 @@ check_struct :: proc(ch: ^Checker, s: Ast_Struct) {
 
 	if len(fields) == 0 {
 		check_error(ch, name.file, name.line, "The struct '%s' has no fields", name.text)
+		declare_invalid(ch, .Type, name.text)
 		return
 	}
 
 	type := declare_struct(ch, name, fields[:])
 	append(&ch.symbols, Symbol { kind = .Type, name = name.text, index = i32(type) })
+
+	if type == T_NONE {
+		return
+	}
 
 	if len(ch.scope_marks) > 0 {
 		pg.types[type].local_name = name.text
@@ -530,14 +541,10 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 		member := ch.ast.vars[b.members_start + i]
 		member_name := member.name
 		member_base := check_type(ch, member.type)
-
-		if ch.failed {
-			return
-		}
-
 		member_type, unsized := check_array_suffix(ch, member_base, member.suffix)
 
-		if ch.failed {
+		if member_type == T_NONE {
+			declare_invalid_uniform_block(ch, b)
 			return
 		}
 
@@ -549,6 +556,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 				"The array '%s' needs a size",
 				member_name.text,
 			)
+			declare_invalid_uniform_block(ch, b)
 			return
 		}
 
@@ -561,6 +569,7 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 				"sampler2D %s;'",
 				member_name.text,
 			)
+			declare_invalid_uniform_block(ch, b)
 			return
 		}
 
@@ -576,39 +585,55 @@ check_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
 			"The uniform block '%s' has no members",
 			b.name.text,
 		)
+		declare_invalid_uniform_block(ch, b)
 		return
 	}
 
 	if !b.has_instance {
 		for f, f_idx in fields {
-			declare_global(ch, q, f.type, names[f_idx], {})
+			if declare_global(ch, q, f.type, names[f_idx], {}) == 0 {
+				declare_invalid(ch, .Var, names[f_idx].text)
+			}
 		}
 
 		return
 	}
 
-	type := lookup_type(ch, b.name)
+	type, is_type := lookup_type(ch, b.name)
 
-	if type == T_NONE {
+	if !is_type {
 		type = declare_struct(ch, b.name, fields[:])
 		append(&ch.symbols, Symbol { kind = .Type, name = b.name.text, index = i32(type) })
 	}
 
-	declare_global(ch, q, type, b.instance, {})
+	if type == T_NONE || declare_global(ch, q, type, b.instance, {}) == 0 {
+		declare_invalid(ch, .Var, b.instance.text)
+	}
+}
+
+declare_invalid_uniform_block :: proc(ch: ^Checker, b: Ast_Uniform_Block) {
+	if b.has_instance {
+		declare_invalid(ch, .Var, b.instance.text)
+		return
+	}
+
+	for i in 0..<b.members_count {
+		declare_invalid(ch, .Var, ch.ast.vars[b.members_start + i].name.text)
+	}
 }
 
 check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 	pg := ch.pg
 	q := check_qualifiers(ch, v.q)
 	base_type := check_type(ch, v.type)
-
-	if ch.failed {
-		return
-	}
-
 	type, unsized := check_array_suffix(ch, base_type, v.suffix)
 	init: Operand
 	refs_start := len(ch.refs)
+
+	if type == T_NONE {
+		declare_invalid(ch, .Var, v.name.text)
+		return
+	}
 
 	if v.init != 0 {
 		ch.owner = { .Var, 0 }
@@ -616,13 +641,15 @@ check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 		ch.owner = {}
 	}
 
-	if ch.failed {
+	if v.init != 0 && init.mode == .Invalid {
+		declare_invalid(ch, .Var, v.name.text)
 		return
 	}
 
 	if unsized {
 		if init.expr == 0 || pg.types[pg.exprs[init.expr].type].kind != .Array {
 			check_error(ch, v.name.file, v.name.line, "The array '%s' needs a size", v.name.text)
+			declare_invalid(ch, .Var, v.name.text)
 			return
 		}
 
@@ -630,6 +657,10 @@ check_global_var :: proc(ch: ^Checker, v: Ast_Var) {
 	}
 
 	declared := declare_global(ch, q, type, v.name, init)
+
+	if declared == 0 {
+		declare_invalid(ch, .Var, v.name.text)
+	}
 
 	for &r in ch.refs[refs_start:] {
 		r.from.index = i32(declared)
@@ -654,7 +685,7 @@ declare_global :: proc(
 	if init != 0 {
 		init = convert_to(ch, init, type, "initial value")
 
-		if ch.failed {
+		if init == 0 {
 			return 0
 		}
 	}
@@ -944,10 +975,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 	pg := ch.pg
 	return_type := check_type(ch, f.return_type)
 	name := f.name
-
-	if ch.failed {
-		return
-	}
+	signature_ok := return_type != T_NONE
 
 	if is_reserved_name(name.text) {
 		check_error(
@@ -957,6 +985,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 			"'%s' cannot be used as a name, GLSL reserves it",
 			name.text,
 		)
+		declare_invalid(ch, .Func, name.text)
 		return
 	}
 
@@ -973,15 +1002,11 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 		pq := param.q
 		param_name := param.name
 		param_base := check_type(ch, param.type)
-
-		if ch.failed {
-			break
-		}
-
 		param_type, unsized := check_array_suffix(ch, param_base, param.suffix)
 
-		if ch.failed {
-			break
+		if param_type == T_NONE {
+			signature_ok = false
+			continue
 		}
 
 		if unsized || param_type == T_VOID {
@@ -992,7 +1017,8 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 				"The parameter '%s' has a type that cannot be used here",
 				param_name.text,
 			)
-			break
+			signature_ok = false
+			continue
 		}
 
 		v := Var {
@@ -1019,7 +1045,8 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 				param_name.line,
 				"A sampler2D parameter cannot be 'out' or 'inout'",
 			)
-			break
+			signature_ok = false
+			continue
 		}
 
 		idx: Var_Index
@@ -1031,17 +1058,24 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 			idx = declare_var(ch, v)
 		}
 
+		if idx == 0 {
+			signature_ok = false
+			continue
+		}
+
 		append(&params, idx)
 	}
 
-	if ch.failed {
+	if !signature_ok {
+		pop_scope(ch)
+		declare_invalid(ch, .Func, name.text)
 		return
 	}
 
 	func_idx := Func_Index(0)
 
 	for s in ch.symbols {
-		if s.kind != .Func || s.name != name.text {
+		if s.kind != .Func || s.name != name.text || s.index == 0 {
 			continue
 		}
 
@@ -1073,6 +1107,7 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 				"The function '%s' is already declared",
 				name.text,
 			)
+			pop_scope(ch)
 			return
 		}
 
@@ -1097,10 +1132,9 @@ check_function :: proc(ch: ^Checker, f: Ast_Func) {
 	if name.text == "main" {
 		if return_type != T_VOID || len(params) != 0 {
 			check_error(ch, name.file, name.line, "'main' must be declared as 'void main()'")
-			return
+		} else {
+			pg.main_funcs[ch.stage] = func_idx
 		}
-
-		pg.main_funcs[ch.stage] = func_idx
 	}
 
 	if !f.has_body {
@@ -1127,11 +1161,11 @@ check_stmt_list :: proc(ch: ^Checker, first: Ast_Stmt_Index) -> Stmt_Index {
 	last := Stmt_Index(0)
 
 	for s := first; s != 0; s = ch.ast.stmts[s].next {
-		checked := check_stmt(ch, s)
-
-		if ch.failed {
+		if len(ch.errors) >= MAX_ERRORS {
 			break
 		}
+
+		checked := check_stmt(ch, s)
 
 		if checked == 0 {
 			continue
@@ -1172,14 +1206,14 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 	av := ch.ast.vars[s.index]
 	name := av.name
 	base_type := check_type(ch, av.type)
-
-	if ch.failed {
-		return 0
-	}
-
 	type, unsized := check_array_suffix(ch, base_type, av.suffix)
 	init: Expr_Index
 	init_mode: Operand_Mode
+
+	if type == T_NONE {
+		declare_invalid(ch, .Var, name.text)
+		return 0
+	}
 
 	if av.init != 0 {
 		init_operand := check_expr(ch, av.init)
@@ -1187,13 +1221,15 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 		init_mode = init_operand.mode
 	}
 
-	if ch.failed {
+	if av.init != 0 && init == 0 {
+		declare_invalid(ch, .Var, name.text)
 		return 0
 	}
 
 	if unsized {
 		if init == 0 || pg.types[pg.exprs[init].type].kind != .Array {
 			check_error(ch, name.file, name.line, "The array '%s' needs a size", name.text)
+			declare_invalid(ch, .Var, name.text)
 			return 0
 		}
 
@@ -1208,11 +1244,17 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 			"'%s' has a type that cannot be used for a variable",
 			name.text,
 		)
+		declare_invalid(ch, .Var, name.text)
 		return 0
 	}
 
 	if init != 0 {
 		init = convert_to(ch, init, type, "initial value")
+
+		if init == 0 {
+			declare_invalid(ch, .Var, name.text)
+			return 0
+		}
 	}
 
 	v := Var {
@@ -1230,6 +1272,7 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 	if av.q.is_const {
 		if init == 0 {
 			check_error(ch, name.file, name.line, "The constant '%s' needs a value", name.text)
+			declare_invalid(ch, .Var, name.text)
 			return 0
 		}
 
@@ -1242,6 +1285,7 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 				"constants in the value",
 				name.text,
 			)
+			declare_invalid(ch, .Var, name.text)
 			return 0
 		}
 
@@ -1249,6 +1293,12 @@ check_local_var :: proc(ch: ^Checker, s: Ast_Stmt) -> Stmt_Index {
 	}
 
 	idx := declare_var(ch, v)
+
+	if idx == 0 {
+		declare_invalid(ch, .Var, name.text)
+		return 0
+	}
+
 	return new_stmt(
 		pg,
 		Stmt { kind = .Decl, var = idx, expr = init, file = name.file, line = name.line },
@@ -1260,7 +1310,7 @@ check_condition :: proc(ch: ^Checker, e: Ast_Expr_Index, what: string) -> Expr_I
 	tok := ast_expr_start(ch.ast, e)
 	cond := check_expr(ch, e).expr
 
-	if ch.failed {
+	if cond == 0 {
 		return 0
 	}
 
@@ -1395,7 +1445,7 @@ check_stmt :: proc(ch: ^Checker, s: Ast_Stmt_Index) -> Stmt_Index {
 		if st.expr != 0 {
 			value = check_expr(ch, st.expr).expr
 
-			if ch.failed {
+			if value == 0 {
 				return 0
 			}
 
@@ -1451,14 +1501,10 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 	pg := ch.pg
 	tok := st.tok
 	selector := check_expr(ch, st.expr).expr
-
-	if ch.failed {
-		return 0
-	}
-
 	selector_type := pg.exprs[selector].type
+	selector_ok := selector != 0
 
-	if selector_type != T_INT && selector_type != T_UINT {
+	if selector_ok && selector_type != T_INT && selector_type != T_UINT {
 		check_error(
 			ch,
 			tok.file,
@@ -1466,7 +1512,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 			"A switch needs an int but got '%s'",
 			type_name(pg, selector_type),
 		)
-		return 0
+		selector_ok = false
 	}
 
 	push_scope(ch)
@@ -1475,15 +1521,15 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 	last := Stmt_Index(0)
 	values := make([dynamic]i64, 0, 8, pg.allocator)
 
-	for c := st.first; c != 0 && !ch.failed; c = ch.ast.stmts[c].next {
+	for c := st.first; c != 0; c = ch.ast.stmts[c].next {
 		label := ch.ast.stmts[c]
 		s: Stmt_Index
 
 		if label.kind == .Case {
 			value := check_expr(ch, label.expr).expr
 
-			if ch.failed {
-				break
+			if value == 0 || !selector_ok {
+				continue
 			}
 
 			if pg.exprs[value].kind != .Literal ||
@@ -1494,7 +1540,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 					label.tok.line,
 					"A case needs a constant of the same type as the switch",
 				)
-				break
+				continue
 			}
 
 			for v in values {
@@ -1519,7 +1565,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 			s = check_stmt(ch, c)
 		}
 
-		if ch.failed || s == 0 {
+		if s == 0 {
 			continue
 		}
 
@@ -1535,7 +1581,7 @@ check_switch :: proc(ch: ^Checker, st: Ast_Stmt) -> Stmt_Index {
 	ch.switch_depth -= 1
 	pop_scope(ch)
 
-	if ch.failed {
+	if !selector_ok {
 		return 0
 	}
 
@@ -1564,10 +1610,6 @@ mark_fragment_only :: proc(ch: ^Checker, tok: Token) {
 
 check_reachable_refs :: proc(ch: ^Checker, from: Ref_Node, stage: Stage) {
 	for r in ch.refs {
-		if ch.failed {
-			return
-		}
-
 		if r.from != from {
 			continue
 		}
@@ -1665,14 +1707,10 @@ check_links :: proc(ch: ^Checker, vertex_root_file: u16, fragment_root_file: u16
 				"The %s shader has no 'void main()'",
 				stage == .Vertex ? "vertex" : "fragment",
 			)
-			return
+			continue
 		}
 
 		check_reachable_func(ch, pg.main_funcs[stage], stage, 0, 0)
-
-		if ch.failed {
-			return
-		}
 	}
 
 	if pg.frag_output == 0 {

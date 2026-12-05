@@ -98,7 +98,7 @@ check_errors :: proc() {
 			os.exit(1)
 		}
 
-		_, error, ok := sc.compile(
+		_, errors, ok := sc.compile(
 			vertex_source,
 			f.fullpath,
 			fragment_source,
@@ -111,7 +111,9 @@ check_errors :: proc() {
 			fmt.printfln("%-44s WAS ACCEPTED", f.name)
 			accepted += 1
 		} else {
-			fmt.printfln("%s(%d): %s", error.file, error.line, error.message)
+			for e in errors {
+				fmt.printfln("%s(%d): %s", e.file, e.line, e.message)
+			}
 		}
 	}
 
@@ -175,7 +177,7 @@ run_on_device :: proc() {
 
 		k2.update()
 		count += 1
-		compiled, compiled_ok := k2.compile_shader_from_bytes(
+		compiled, compile_errors, compiled_ok := k2.compile_shader_from_bytes(
 			f.data,
 			fragment_source,
 			context.temp_allocator,
@@ -184,7 +186,11 @@ run_on_device :: proc() {
 		shd, shd_ok := k2.load_shader(compiled)
 
 		if !compiled_ok || !shd_ok {
-			log.errorf("SHADERTEST %s FAILED TO LOAD", f.name)
+			log.errorf(
+				"SHADERTEST %s FAILED TO LOAD\n%s",
+				f.name,
+				k2.format_shader_compile_errors(compile_errors, ""),
+			)
 			failures += 1
 			continue
 		}
@@ -344,7 +350,7 @@ main :: proc() {
 			{ strings.trim_suffix(f.fullpath, "_vertex.glsl"), "_fragment.glsl" },
 			context.temp_allocator,
 		)
-		compiled, compiled_ok := k2.compile_shader_from_files(
+		compiled, compile_errors, compiled_ok := k2.compile_shader_from_files(
 			f.fullpath,
 			fragment_path,
 			context.temp_allocator,
@@ -353,6 +359,7 @@ main :: proc() {
 
 		if !compiled_ok || !shd_ok {
 			fmt.printfln("%-32s FAILED TO LOAD", f.name)
+			fmt.println(k2.format_shader_compile_errors(compile_errors, ""))
 			failures += 1
 			continue
 		}

@@ -3,7 +3,6 @@
 package karl2d_shader_compiler
 
 import "base:runtime"
-import "core:fmt"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -107,7 +106,7 @@ Macro :: struct {
 
 Lexer :: struct {
 	allocator: runtime.Allocator,
-	error_allocator: runtime.Allocator,
+	errors: ^[dynamic]Compile_Error,
 	load_include: Load_Include_Proc,
 	root_filename: string,
 	stage: Shader_Stage,
@@ -116,7 +115,6 @@ Lexer :: struct {
 	macros: [dynamic]Macro,
 	tokens: [dynamic]Token,
 	failed: bool,
-	error: Compile_Error,
 }
 
 lex :: proc(
@@ -126,11 +124,11 @@ lex :: proc(
 	stage: Shader_Stage,
 	load_include: Load_Include_Proc,
 	allocator: runtime.Allocator,
-	error_allocator: runtime.Allocator,
-) -> ([]Token, Compile_Error, bool) {
+	errors: ^[dynamic]Compile_Error,
+) -> ([]Token, bool) {
 	l := Lexer {
 		allocator = allocator,
-		error_allocator = error_allocator,
+		errors = errors,
 		load_include = load_include,
 		root_filename = filename,
 		stage = stage,
@@ -146,11 +144,11 @@ lex :: proc(
 	last_line := lex_file(&l, file_idx)
 
 	if l.failed {
-		return nil, l.error, false
+		return nil, false
 	}
 
 	append(&l.tokens, Token { kind = .EOF, file = u16(file_idx), line = last_line })
-	return l.tokens[:], {}, true
+	return l.tokens[:], true
 }
 
 lex_error :: proc(l: ^Lexer, file: u16, line: i32, format: string, args: ..any) {
@@ -159,12 +157,7 @@ lex_error :: proc(l: ^Lexer, file: u16, line: i32, format: string, args: ..any) 
 	}
 
 	l.failed = true
-
-	l.error = {
-		message = fmt.aprintf(format, ..args, allocator = l.error_allocator),
-		file = fmt.aprint(l.files[file].name, allocator = l.error_allocator),
-		line = int(line),
-	}
+	add_error(l.errors, l.files[:], file, line, format, ..args)
 }
 
 find_macro :: proc(l: ^Lexer, name: string) -> int {

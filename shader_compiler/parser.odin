@@ -3,7 +3,6 @@
 package karl2d_shader_compiler
 
 import "base:runtime"
-import "core:fmt"
 import "core:strconv"
 
 MAX_CALL_ARGS :: 64
@@ -157,20 +156,20 @@ Ast :: struct {
 Parser :: struct {
 	ast: Ast,
 	files: []Source_File,
-	error_allocator: runtime.Allocator,
+	errors: ^[dynamic]Compile_Error,
 	tokens: []Token,
 	tok: int,
 	nesting: int,
 	failed: bool,
-	error: Compile_Error,
+	panicking: bool,
 }
 
 parse :: proc(
 	tokens: []Token,
 	files: []Source_File,
 	allocator: runtime.Allocator,
-	error_allocator: runtime.Allocator,
-) -> (Ast, Compile_Error, bool) {
+	errors: ^[dynamic]Compile_Error,
+) -> (Ast, bool) {
 	token_count := len(tokens)
 
 	parser := Parser {
@@ -186,13 +185,23 @@ parse :: proc(
 			funcs = make([dynamic]Ast_Func, 0, token_count / 24 + 16, allocator),
 		},
 		files = files,
-		error_allocator = error_allocator,
+		errors = errors,
 		tokens = tokens,
 	}
 
 	ps := &parser
 
 	for peek(ps) != .EOF {
+		if ps.panicking {
+			synchronize(ps)
+
+			if peek(ps) == .RBrace {
+				advance(ps)
+			}
+
+			continue
+		}
+
 		tok := ps.tokens[ps.tok]
 
 		#partial switch tok.kind {
@@ -213,23 +222,57 @@ parse :: proc(
 		}
 	}
 
-	return ps.ast, ps.error, !ps.failed
+	return ps.ast, !ps.failed
 }
 
 parse_error :: proc(ps: ^Parser, file: u16, line: i32, format: string, args: ..any) {
-	if ps.failed {
+	ps.failed = true
+
+	if ps.panicking {
 		return
 	}
 
-	ps.failed = true
+	ps.panicking = true
+	add_error(ps.errors, ps.files, file, line, format, ..args)
 
-	ps.error = {
-		message = fmt.aprintf(format, ..args, allocator = ps.error_allocator),
-		file = fmt.aprint(ps.files[file].name, allocator = ps.error_allocator),
-		line = int(line),
+	if len(ps.errors) >= MAX_ERRORS {
+		ps.tok = len(ps.tokens) - 1
+	}
+}
+
+synchronize :: proc(ps: ^Parser) {
+	depth := 0
+
+	for peek(ps) != .EOF {
+		k := peek(ps)
+
+		if k == .RBrace {
+			if depth == 0 {
+				break
+			}
+
+			advance(ps)
+			depth -= 1
+
+			if depth == 0 {
+				break
+			}
+
+			continue
+		}
+
+		if k == .LBrace {
+			depth += 1
+		}
+
+		advance(ps)
+
+		if k == .Semicolon && depth == 0 {
+			break
+		}
 	}
 
-	ps.tok = len(ps.tokens) - 1
+	ps.panicking = false
 }
 
 peek :: proc(ps: ^Parser) -> Token_Kind {
@@ -307,7 +350,7 @@ ast_expr_start :: proc(ast: ^Ast, e: Ast_Expr_Index) -> Token {
 parse_qualifiers :: proc(ps: ^Parser) -> Ast_Qualifiers {
 	q: Ast_Qualifiers
 
-	for !ps.failed {
+	for !ps.panicking {
 		tok := ps.tokens[ps.tok]
 
 		#partial switch tok.kind {
@@ -335,7 +378,7 @@ parse_qualifiers :: proc(ps: ^Parser) -> Ast_Qualifiers {
 			advance(ps)
 			expect(ps, .LParen, "'('")
 
-			for !ps.failed {
+			for !ps.panicking {
 				name := expect(ps, .Ident, "a layout name")
 
 				if name.text == "std140" {
@@ -427,10 +470,15 @@ parse_struct :: proc(ps: ^Parser) -> i32 {
 	s.fields_start = i32(len(ps.ast.vars))
 
 	for peek(ps) != .RBrace && peek(ps) != .EOF {
+		if ps.panicking {
+			synchronize(ps)
+			continue
+		}
+
 		parse_qualifiers(ps)
 		field_type := parse_type(ps)
 
-		for !ps.failed {
+		for !ps.panicking {
 			field := Ast_Var { type = field_type, name = expect(ps, .Ident, "a field name") }
 			field.suffix = parse_array_suffix(ps)
 			append(&ps.ast.vars, field)
@@ -456,10 +504,15 @@ parse_uniform_block :: proc(ps: ^Parser, q: Ast_Qualifiers) {
 	b.members_start = i32(len(ps.ast.vars))
 
 	for peek(ps) != .RBrace && peek(ps) != .EOF {
+		if ps.panicking {
+			synchronize(ps)
+			continue
+		}
+
 		parse_qualifiers(ps)
 		member_type := parse_type(ps)
 
-		for !ps.failed {
+		for !ps.panicking {
 			member := Ast_Var { type = member_type, name = expect(ps, .Ident, "a name") }
 			member.suffix = parse_array_suffix(ps)
 			append(&ps.ast.vars, member)
@@ -491,7 +544,7 @@ parse_uniform_block :: proc(ps: ^Parser, q: Ast_Qualifiers) {
 parse_global :: proc(ps: ^Parser) {
 	q := parse_qualifiers(ps)
 
-	if ps.failed {
+	if ps.panicking {
 		return
 	}
 
@@ -505,7 +558,7 @@ parse_global :: proc(ps: ^Parser) {
 	type := parse_type(ps)
 	name := expect(ps, .Ident, "a name")
 
-	if ps.failed {
+	if ps.panicking {
 		return
 	}
 
@@ -514,7 +567,7 @@ parse_global :: proc(ps: ^Parser) {
 		return
 	}
 
-	for !ps.failed {
+	for !ps.panicking {
 		v := Ast_Var { q = q, type = type, name = name, suffix = parse_array_suffix(ps) }
 
 		if accept(ps, .Assign) {
@@ -542,7 +595,7 @@ parse_function :: proc(ps: ^Parser, return_type: Ast_Type, name: Token) {
 		advance(ps)
 	}
 
-	for peek(ps) != .RParen && !ps.failed {
+	for peek(ps) != .RParen && !ps.panicking {
 		param := Ast_Var { q = parse_qualifiers(ps), type = parse_type(ps) }
 		param.name = ps.tokens[ps.tok]
 
@@ -562,10 +615,6 @@ parse_function :: proc(ps: ^Parser, return_type: Ast_Type, name: Token) {
 
 	expect(ps, .RParen, "')'")
 	f.params_count = i32(len(ps.ast.vars)) - f.params_start
-
-	if ps.failed {
-		return
-	}
 
 	if !accept(ps, .Semicolon) {
 		if peek(ps) != .LBrace {
@@ -587,11 +636,12 @@ parse_block :: proc(ps: ^Parser, new_scope: bool) -> Ast_Stmt_Index {
 	last := Ast_Stmt_Index(0)
 
 	for peek(ps) != .RBrace && peek(ps) != .EOF {
-		s := parse_statement(ps)
-
-		if ps.failed {
-			break
+		if ps.panicking {
+			synchronize(ps)
+			continue
 		}
+
+		s := parse_statement(ps)
 
 		if s == 0 {
 			continue
@@ -648,7 +698,7 @@ parse_local_decl :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 	first := Ast_Stmt_Index(0)
 	last := Ast_Stmt_Index(0)
 
-	for !ps.failed {
+	for !ps.panicking {
 		v := Ast_Var { q = q, type = type, name = expect(ps, .Ident, "a name") }
 		v.suffix = parse_array_suffix(ps)
 
@@ -691,6 +741,7 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 			"The code is nested too deeply, the limit is %d levels",
 			MAX_NESTING,
 		)
+		ps.tok = len(ps.tokens) - 1
 		return 0
 	}
 
@@ -818,7 +869,12 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 		last := Ast_Stmt_Index(0)
 		has_default := false
 
-		for peek(ps) != .RBrace && peek(ps) != .EOF && !ps.failed {
+		for peek(ps) != .RBrace && peek(ps) != .EOF {
+			if ps.panicking {
+				synchronize(ps)
+				continue
+			}
+
 			label := ps.tokens[ps.tok]
 			s: Ast_Stmt_Index
 
@@ -845,13 +901,12 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 						label.line,
 						"A switch must start with 'case' or 'default'",
 					)
-					break
 				}
 
 				s = parse_statement(ps)
 			}
 
-			if ps.failed || s == 0 {
+			if s == 0 {
 				continue
 			}
 
@@ -870,7 +925,7 @@ parse_statement :: proc(ps: ^Parser) -> Ast_Stmt_Index {
 
 		close := expect(ps, .RBrace, "'}'")
 
-		if ps.failed {
+		if ps.panicking {
 			return 0
 		}
 
@@ -997,6 +1052,7 @@ parse_unary :: proc(ps: ^Parser) -> Ast_Expr_Index {
 			"The code is nested too deeply, the limit is %d levels",
 			MAX_NESTING,
 		)
+		ps.tok = len(ps.tokens) - 1
 		return 0
 	}
 
@@ -1014,7 +1070,7 @@ parse_unary :: proc(ps: ^Parser) -> Ast_Expr_Index {
 parse_postfix :: proc(ps: ^Parser) -> Ast_Expr_Index {
 	e := parse_primary(ps)
 
-	for !ps.failed {
+	for !ps.panicking {
 		k := peek(ps)
 
 		if k == .LBracket {
@@ -1066,7 +1122,7 @@ parse_args :: proc(ps: ^Parser, e: ^Ast_Expr) {
 		return
 	}
 
-	for !ps.failed {
+	for !ps.panicking {
 		if count >= MAX_CALL_ARGS {
 			t := ps.tokens[ps.tok]
 			parse_error(ps, t.file, t.line, "Too many arguments")

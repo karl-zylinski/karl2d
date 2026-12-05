@@ -3,6 +3,7 @@
 package karl2d_shader_compiler
 
 import "base:runtime"
+import "core:fmt"
 
 Stage :: enum u8 {
 	Shared,
@@ -202,6 +203,27 @@ Stage_Link :: struct {
 	fragment_var: Var_Index,
 }
 
+MAX_ERRORS :: 36
+
+add_error :: proc(
+	errors: ^[dynamic]Compile_Error,
+	files: []Source_File,
+	file: u16,
+	line: i32,
+	format: string,
+	args: ..any,
+) {
+	if len(errors) >= MAX_ERRORS {
+		return
+	}
+
+	append(errors, Compile_Error {
+		message = fmt.aprintf(format, ..args, allocator = errors.allocator),
+		file = fmt.aprint(files[file].name, allocator = errors.allocator),
+		line = int(line),
+	})
+}
+
 _compile :: proc(
 	vertex_source: []u8,
 	vertex_filename: string,
@@ -213,61 +235,45 @@ _compile :: proc(
 	allocator: runtime.Allocator,
 	temp_allocator: runtime.Allocator,
 	error_allocator: runtime.Allocator,
-) -> (Compiled_Shader, Compile_Error, bool) {
+) -> (Compiled_Shader, []Compile_Error, bool) {
+	errors := make([dynamic]Compile_Error, 0, 8, error_allocator)
+
 	if targets == {} {
-		return nil, { message = "No targets to compile for" }, false
+		append(&errors, Compile_Error { message = "No targets to compile for" })
+		return nil, errors[:], false
 	}
 
 	files := make([dynamic]Source_File, 0, 8, temp_allocator)
 
-	vertex_tokens, vertex_lex_error, vertex_lex_ok := lex(
+	vertex_tokens, vertex_lex_ok := lex(
 		&files,
 		vertex_source,
 		vertex_filename,
 		.Vertex,
 		load_include,
 		temp_allocator,
-		error_allocator,
+		&errors,
 	)
 
-	if !vertex_lex_ok {
-		return nil, vertex_lex_error, false
-	}
-
-	fragment_tokens, fragment_lex_error, fragment_lex_ok := lex(
+	fragment_tokens, fragment_lex_ok := lex(
 		&files,
 		fragment_source,
 		fragment_filename,
 		.Fragment,
 		load_include,
 		temp_allocator,
-		error_allocator,
+		&errors,
 	)
 
-	if !fragment_lex_ok {
-		return nil, fragment_lex_error, false
+	if !vertex_lex_ok || !fragment_lex_ok {
+		return nil, errors[:], false
 	}
 
-	vertex_ast, vertex_parse_error, vertex_parse_ok := parse(
-		vertex_tokens,
-		files[:],
-		temp_allocator,
-		error_allocator,
-	)
+	vertex_ast, vertex_parse_ok := parse(vertex_tokens, files[:], temp_allocator, &errors)
+	fragment_ast, fragment_parse_ok := parse(fragment_tokens, files[:], temp_allocator, &errors)
 
-	if !vertex_parse_ok {
-		return nil, vertex_parse_error, false
-	}
-
-	fragment_ast, fragment_parse_error, fragment_parse_ok := parse(
-		fragment_tokens,
-		files[:],
-		temp_allocator,
-		error_allocator,
-	)
-
-	if !fragment_parse_ok {
-		return nil, fragment_parse_error, false
+	if !vertex_parse_ok || !fragment_parse_ok {
+		return nil, errors[:], false
 	}
 
 	token_count := len(vertex_tokens) + len(fragment_tokens)
@@ -294,10 +300,8 @@ _compile :: proc(
 		append(&pg.types, t)
 	}
 
-	check_error, check_ok := check(&pg, &vertex_ast, &fragment_ast, error_allocator)
-
-	if !check_ok {
-		return nil, check_error, false
+	if !check(&pg, &vertex_ast, &fragment_ast, &errors) {
+		return nil, errors[:], false
 	}
 
 	if !options.no_optimization {
@@ -330,7 +334,7 @@ _compile :: proc(
 	}
 
 	bytes := serialize_compiled_shader(&pg, code, targets, allocator)
-	return Compiled_Shader(bytes), {}, true
+	return Compiled_Shader(bytes), nil, true
 }
 
 mark_used_expr :: proc(pg: ^Program, e: Expr_Index, stage: Stage) {

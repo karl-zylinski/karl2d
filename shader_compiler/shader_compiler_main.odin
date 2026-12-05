@@ -108,7 +108,7 @@ main :: proc() {
 		os.exit(1)
 	}
 
-	compiled, error, ok := compile(
+	compiled, errors, ok := compile(
 		vertex_source,
 		vertex_input,
 		fragment_source,
@@ -122,7 +122,10 @@ main :: proc() {
 	)
 
 	if !ok {
-		fmt.eprintfln("%s(%d): %s", error.file, error.line, error.message)
+		for e in errors {
+			fmt.eprintfln("%s(%d): %s", e.file, e.line, e.message)
+		}
+
 		os.exit(1)
 	}
 

@@ -191,13 +191,23 @@ init :: proc(
 	) 
 	s.shape_drawing_texture = shape_drawing_texture
 
-	default_shader_compiled := compile_shader_from_bytes(
+	default_shader_compiled, default_shader_errors, default_shader_ok := compile_shader_from_bytes(
 		DEFAULT_VERTEX_SHADER,
 		DEFAULT_FRAGMENT_SHADER,
 		frame_allocator,
 		vertex_filename = DEFAULT_VERTEX_SHADER_FILENAME,
 		fragment_filename = DEFAULT_FRAGMENT_SHADER_FILENAME,
 	)
+
+	if !default_shader_ok {
+		panic(
+			format_shader_compile_errors(
+				default_shader_errors,
+				"Failed compiling default shader",
+				frame_allocator,
+			),
+		)
+	}
 	
 	s.default_shader = load_shader(default_shader_compiled)
 	s.current_shader = s.default_shader
@@ -6759,12 +6769,16 @@ is_cursor_hidden :: proc() -> bool {
 // `default_shaders/default_shader_vertex.glsl` is used.
 //
 // The returned `Compiled_Shader` will contain data allocated using `allocator`.
+//
+// If the compilation fails, then the third return value is `false`. The returned slice
+// `[]Shader_Compile_Error` may contain additional information about the failure. The error slice
+// and the strings it contains is only valid during the current frame.
 compile_shader_from_files :: proc(
 	vertex_filename: string,
 	fragment_filename: string,
 	allocator := context.allocator,
 	debug_info := ODIN_DEBUG,
-) -> (Compiled_Shader, bool) #optional_ok {
+) -> (Compiled_Shader, []Shader_Compile_Error, bool) {
 	load_include :: proc(
 		filename: string,
 		included_from: string,
@@ -6783,7 +6797,8 @@ compile_shader_from_files :: proc(
 		vertex_source, vertex_ok = read_entire_file(vertex_filename, frame_allocator)
 
 		if !vertex_ok {
-			return nil, false
+			log.errorf("Failed reading vertex shader file %v", vertex_filename)
+			return nil, {}, false
 		}
 
 		vertex_name = vertex_filename
@@ -6800,7 +6815,8 @@ compile_shader_from_files :: proc(
 		fragment_source, fragment_ok = read_entire_file(fragment_filename, frame_allocator)
 
 		if !fragment_ok {
-			return nil, false
+			log.errorf("Failed reading fragment shader file %v", fragment_filename)
+			return nil, {}, false
 		}
 
 		fragment_name = fragment_filename
@@ -6809,7 +6825,7 @@ compile_shader_from_files :: proc(
 		fragment_name = DEFAULT_FRAGMENT_SHADER_FILENAME
 	}
 
-	compiled, error, ok := sc.compile(
+	compiled, errors, ok := sc.compile(
 		vertex_source,
 		vertex_name,
 		fragment_source,
@@ -6823,10 +6839,10 @@ compile_shader_from_files :: proc(
 	)
 
 	if !ok {
-		log.errorf("Failed compiling shader: %s(%d): %s", error.file, error.line, error.message)
+		log.error("Failed compiling shader")
 	}
 
-	return compiled, ok
+	return compiled, errors, ok
 }
 
 // When an #include is hit, this is run. It should return the contents of the included file. Return
@@ -6861,6 +6877,10 @@ Compile_Shader_From_Bytes_Load_Include :: #type proc(
 // called when the compiler hits the include. It will be your job to return the data for the
 // included file. The filenames passed into `vertex_filename`/`fragment_filename` will be sent into
 // `load_include` as `root_filename`.
+//
+// If the compilation fails, then the third return value is `false`. The returned slice
+// `[]Shader_Compile_Error` may contain additional information about the failure. The error slice
+// and the strings it contains is only valid during the current frame.
 compile_shader_from_bytes :: proc(
 	vertex_source: []u8,
 	fragment_source: []u8,
@@ -6869,8 +6889,8 @@ compile_shader_from_bytes :: proc(
 	vertex_filename := "vertex",
 	fragment_filename := "fragment",
 	load_include: Compile_Shader_From_Bytes_Load_Include = nil,
-) -> (Compiled_Shader, bool) #optional_ok {
-	compiled, error, ok := sc.compile(
+) -> (Compiled_Shader, []Shader_Compile_Error, bool) {
+	compiled, errors, ok := sc.compile(
 		vertex_source,
 		vertex_filename,
 		fragment_source,
@@ -6884,10 +6904,41 @@ compile_shader_from_bytes :: proc(
 	)
 
 	if !ok {
-		log.errorf("Failed compiling shader: %s(%d): %s", error.file, error.line, error.message)
+		log.error("Failed compiling shader")
 	}
 
-	return compiled, ok
+	return compiled, errors, ok
+}
+
+// For getting a string containing all shader compile errors.
+format_shader_compile_errors :: proc(
+	errors: []Shader_Compile_Error,
+	heading: string,
+	allocator := context.temp_allocator,
+) -> string {
+	b := strings.builder_make(allocator)
+
+	if heading != "" {
+		strings.write_string(&b, heading)
+		strings.write_byte(&b, '\n')
+	}
+
+	for e, i in errors {
+		if i > 0 {
+			strings.write_byte(&b, '\n')
+		}
+
+		if e.file != "" {
+			strings.write_string(&b, e.file)
+			strings.write_byte(&b, '(')
+			strings.write_int(&b, e.line)
+			strings.write_string(&b, "): ")
+		}
+
+		strings.write_string(&b, e.message)
+	}
+
+	return strings.to_string(b)
 }
 
 // Load a shader from a shader compiled using `compile_shader_from_files` or
@@ -7943,6 +7994,7 @@ DEPTH_RANGE_DEFAULT_MAX :: 1
 Shader_Handle :: distinct Handle
 
 Compiled_Shader :: sc.Compiled_Shader
+Shader_Compile_Error :: sc.Compile_Error
 
 // .Vertex or .Fragment
 Shader_Stage :: sc.Shader_Stage
