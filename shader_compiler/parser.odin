@@ -193,6 +193,7 @@ parse :: proc(
 	ps := &parser
 
 	for peek(ps) != .EOF {
+		// After an error, skip to the next declaration so that later errors are also reported.
 		if ps.panicking {
 			synchronize(ps)
 
@@ -242,6 +243,13 @@ parse_error :: proc(ps: ^Parser, pos: Pos, format: string, args: ..any) {
 	}
 }
 
+// Recovers from a parse error by skipping tokens until a likely boundary, then clears
+// `panicking`. It stops after:
+// - a `;` at brace depth 0, which ends the broken declaration or statement
+// - a `{ ... }` block that opened during the skip, which ends a broken function
+// It stops before a `}` at depth 0, since that brace closes the surrounding block and the
+// caller must consume it. If the broken statement's `;` was already consumed, nothing is
+// skipped.
 synchronize :: proc(ps: ^Parser) {
 	depth := 0
 
