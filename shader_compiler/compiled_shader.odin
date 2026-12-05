@@ -14,12 +14,12 @@ Const_Scalar :: struct {
 }
 
 const_components :: proc(
-	c: ^Compiler,
+	pg: ^Program,
 	e: Expr_Index,
 	vals: ^[16]Const_Scalar,
 	count: ^int,
 ) -> bool {
-	ex := c.exprs[e]
+	ex := pg.exprs[e]
 
 	#partial switch ex.kind {
 	case .Literal:
@@ -27,12 +27,12 @@ const_components :: proc(
 			return false
 		}
 
-		vals[count^] = { c.types[ex.type].scalar, ex.ival, ex.fval }
+		vals[count^] = { pg.types[ex.type].scalar, ex.ival, ex.fval }
 		count^ += 1
 		return true
 
 	case .Var:
-		return const_components(c, c.vars[ex.var].init, vals, count)
+		return const_components(pg, pg.vars[ex.var].init, vals, count)
 
 	case .Unary:
 		start := count^
@@ -41,7 +41,7 @@ const_components :: proc(
 			return false
 		}
 
-		if !const_components(c, ex.a, vals, count) {
+		if !const_components(pg, ex.a, vals, count) {
 			return false
 		}
 
@@ -53,7 +53,7 @@ const_components :: proc(
 		return true
 
 	case .Construct:
-		ty := c.types[ex.type]
+		ty := pg.types[ex.type]
 
 		if ty.kind != .Scalar && ty.kind != .Vector && ty.kind != .Matrix {
 			return false
@@ -63,13 +63,13 @@ const_components :: proc(
 		num_args := 0
 
 		for i in 0..<ex.args_count {
-			arg := c.expr_args[ex.args_start + i]
+			arg := pg.expr_args[ex.args_start + i]
 
-			if c.types[c.exprs[arg].type].kind == .Matrix {
+			if pg.types[pg.exprs[arg].type].kind == .Matrix {
 				return false
 			}
 
-			if !const_components(c, arg, &args, &num_args) {
+			if !const_components(pg, arg, &args, &num_args) {
 				return false
 			}
 		}
@@ -92,7 +92,7 @@ const_components :: proc(
 			}
 		}
 
-		needed := type_component_count(c, ex.type)
+		needed := type_component_count(pg, ex.type)
 
 		if count^ + needed > 16 {
 			return false
@@ -125,25 +125,25 @@ const_components :: proc(
 	return false
 }
 
-const_default_bytes :: proc(c: ^Compiler, v: Var, dst: []u8) -> bool {
-	ty := c.types[v.type]
+const_default_bytes :: proc(pg: ^Program, v: Var, dst: []u8) -> bool {
+	ty := pg.types[v.type]
 
 	if ty.kind != .Array {
-		return const_value_bytes(c, v.init, v.type, dst)
+		return const_value_bytes(pg, v.init, v.type, dst)
 	}
 
-	init := c.exprs[v.init]
+	init := pg.exprs[v.init]
 
 	if init.kind != .Construct || int(init.args_count) != int(ty.len) {
 		return false
 	}
 
-	stride := type_array_stride(c, v.type)
+	stride := type_array_stride(pg, v.type)
 
 	for i in 0..<int(ty.len) {
-		element := c.expr_args[int(init.args_start) + i]
+		element := pg.expr_args[int(init.args_start) + i]
 
-		if !const_value_bytes(c, element, ty.elem, dst[i * stride:]) {
+		if !const_value_bytes(pg, element, ty.elem, dst[i * stride:]) {
 			return false
 		}
 	}
@@ -151,17 +151,17 @@ const_default_bytes :: proc(c: ^Compiler, v: Var, dst: []u8) -> bool {
 	return true
 }
 
-const_value_bytes :: proc(c: ^Compiler, init: Expr_Index, type: Type_Index, dst: []u8) -> bool {
+const_value_bytes :: proc(pg: ^Program, init: Expr_Index, type: Type_Index, dst: []u8) -> bool {
 	vals: [16]Const_Scalar
 	count := 0
 
-	if !const_components(c, init, &vals, &count) {
+	if !const_components(pg, init, &vals, &count) {
 		return false
 	}
 
-	ty := c.types[type]
+	ty := pg.types[type]
 
-	if count != type_component_count(c, type) {
+	if count != type_component_count(pg, type) {
 		return false
 	}
 
@@ -222,30 +222,31 @@ TEXTURE_ENTRY_SIZE :: 12
 TABLES_OFFSET :: HEADER_SIZE + len(Target) * TARGET_ENTRY_SIZE
 
 serialize_compiled_shader :: proc(
-	c: ^Compiler,
+	pg: ^Program,
 	code: [Target]Target_Code,
+	targets: bit_set[Target],
 	allocator: runtime.Allocator,
 ) -> []u8 {
 	total := HEADER_SIZE + len(Target) * TARGET_ENTRY_SIZE
-	total += len(c.inputs) * INPUT_ENTRY_SIZE + len(c.uniforms) * CONSTANT_ENTRY_SIZE
-	total += len(c.textures) * TEXTURE_ENTRY_SIZE
+	total += len(pg.inputs) * INPUT_ENTRY_SIZE + len(pg.uniforms) * CONSTANT_ENTRY_SIZE
+	total += len(pg.textures) * TEXTURE_ENTRY_SIZE
 	tables_size := total
 
 	for tc in code {
 		total += len(tc.vertex) + len(tc.fragment)
 	}
 
-	for i in c.inputs {
-		total += len(c.vars[i].name)
+	for i in pg.inputs {
+		total += len(pg.vars[i].name)
 	}
 
-	for u in c.uniforms {
-		size, _ := type_std140_layout(c, c.vars[u].type)
-		total += len(c.vars[u].name) + size
+	for u in pg.uniforms {
+		size, _ := type_std140_layout(pg, pg.vars[u].type)
+		total += len(pg.vars[u].name) + size
 	}
 
-	for t in c.textures {
-		total += len(c.vars[t].name)
+	for t in pg.textures {
+		total += len(pg.vars[t].name)
 	}
 
 	buf := make([dynamic]u8, 0, total, allocator)
@@ -253,7 +254,7 @@ serialize_compiled_shader :: proc(
 	targets_mask: u32
 
 	for target in Target {
-		if target in c.targets {
+		if target in targets {
 			targets_mask |= 1 << u32(target)
 		}
 	}
@@ -261,11 +262,11 @@ serialize_compiled_shader :: proc(
 	set_u32(buf[:], 0, COMPILED_SHADER_MAGIC)
 	set_u32(buf[:], 4, COMPILED_SHADER_VERSION)
 	set_u32(buf[:], 8, targets_mask)
-	set_u32(buf[:], 12, u32(c.constants_size))
-	set_u32(buf[:], 16, u32(len(c.inputs)))
-	set_u32(buf[:], 20, u32(len(c.uniforms)))
-	set_u32(buf[:], 24, u32(len(c.textures)))
-	frag_coord_flip_offset := c.uses_frag_coord_flip ? u32(c.frag_coord_flip_offset) : max(u32)
+	set_u32(buf[:], 12, u32(pg.constants_size))
+	set_u32(buf[:], 16, u32(len(pg.inputs)))
+	set_u32(buf[:], 20, u32(len(pg.uniforms)))
+	set_u32(buf[:], 24, u32(len(pg.textures)))
+	frag_coord_flip_offset := pg.uses_frag_coord_flip ? u32(pg.frag_coord_flip_offset) : max(u32)
 	set_u32(buf[:], 28, frag_coord_flip_offset)
 	at := HEADER_SIZE
 
@@ -275,30 +276,30 @@ serialize_compiled_shader :: proc(
 		at += TARGET_ENTRY_SIZE
 	}
 
-	for i in c.inputs {
-		v := c.vars[i]
+	for i in pg.inputs {
+		v := pg.vars[i]
 		put_blob(&buf, at, transmute([]u8)v.name)
-		set_u32(buf[:], at + 8, u32(c.types[v.type].size) - 1)
+		set_u32(buf[:], at + 8, u32(pg.types[v.type].size) - 1)
 		set_u32(buf[:], at + 12, u32(v.location))
 		at += INPUT_ENTRY_SIZE
 	}
 
-	for u in c.uniforms {
-		v := c.vars[u]
-		size, _ := type_std140_layout(c, v.type)
+	for u in pg.uniforms {
+		v := pg.vars[u]
+		size, _ := type_std140_layout(pg, v.type)
 		put_blob(&buf, at, transmute([]u8)v.name)
 		set_u32(buf[:], at + 8, u32(v.offset))
 		set_u32(buf[:], at + 12, u32(size))
 		set_u32(buf[:], at + 16, 0)
 		set_u32(buf[:], at + 20, 0)
-		shape := c.types[v.type]
+		shape := pg.types[v.type]
 		array_len := 0
 		array_stride := 0
 
 		if shape.kind == .Array {
 			array_len = int(shape.len)
-			array_stride = type_array_stride(c, v.type)
-			shape = c.types[shape.elem]
+			array_stride = type_array_stride(pg, v.type)
+			shape = pg.types[shape.elem]
 		}
 
 		rows := 0
@@ -323,13 +324,13 @@ serialize_compiled_shader :: proc(
 			default_offset := len(buf)
 			resize(&buf, default_offset + size)
 
-			if const_default_bytes(c, v, buf[default_offset:]) {
+			if const_default_bytes(pg, v, buf[default_offset:]) {
 				set_u32(buf[:], at + 16, u32(default_offset))
 				set_u32(buf[:], at + 20, u32(size))
 			} else {
 				resize(&buf, default_offset)
 				compile_error(
-					c,
+					pg,
 					v.file,
 					v.line,
 					"The default value of '%s' is too complex. Only numbers, vectors, " +
@@ -342,9 +343,9 @@ serialize_compiled_shader :: proc(
 		at += CONSTANT_ENTRY_SIZE
 	}
 
-	for t in c.textures {
-		put_blob(&buf, at, transmute([]u8)c.vars[t].name)
-		set_u32(buf[:], at + 8, .Vertex in c.vars[t].used ? 1 : 0)
+	for t in pg.textures {
+		put_blob(&buf, at, transmute([]u8)pg.vars[t].name)
+		set_u32(buf[:], at + 8, .Vertex in pg.vars[t].used ? 1 : 0)
 		at += TEXTURE_ENTRY_SIZE
 	}
 

@@ -2866,15 +2866,15 @@ dxo_prepare :: proc(o: ^DXO) -> bool {
 }
 
 dx_optimize :: proc(g: ^Dx) {
-	c := g.c
+	pg := g.pg
 	o := DXO {
-		allocator = c.allocator,
+		allocator = pg.allocator,
 		temps = int(g.max_temps),
 	}
 	o.words = max(1, (o.temps * 4 + 63) / 64)
-	o.ins = make([dynamic]DXO_Ins, 0, len(g.code) / 4 + 8, c.allocator)
-	o.args = make([dynamic]int, 0, len(g.code) / 2 + 8, c.allocator)
-	o.ops = make([dynamic]DXO_Operand, 0, len(g.code) / 2 + 8, c.allocator)
+	o.ins = make([dynamic]DXO_Ins, 0, len(g.code) / 4 + 8, pg.allocator)
+	o.args = make([dynamic]int, 0, len(g.code) / 2 + 8, pg.allocator)
+	o.ops = make([dynamic]DXO_Operand, 0, len(g.code) / 2 + 8, pg.allocator)
 	at := 0
 
 	for at < len(g.code) {
@@ -2984,7 +2984,7 @@ dx_optimize :: proc(g: ^Dx) {
 
 	dxo_merge_color(&o, true)
 
-	code := make([dynamic]u32, 0, len(g.code), c.allocator)
+	code := make([dynamic]u32, 0, len(g.code), pg.allocator)
 
 	for ins in o.ins {
 		start := len(code)

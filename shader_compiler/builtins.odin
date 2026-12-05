@@ -143,7 +143,7 @@ builtin_compare_op :: proc(b: Builtin) -> Token_Kind {
 }
 
 unify_builtin_args :: proc(
-	c: ^Compiler,
+	pg: ^Program,
 	args: []Expr_Index,
 	float_only: bool,
 	scalar_ok: bit_set[0..<4],
@@ -153,17 +153,17 @@ unify_builtin_args :: proc(
 	size := 1
 
 	for a in args {
-		at := c.exprs[a].type
-		ty := c.types[at]
+		at := pg.exprs[a].type
+		ty := pg.types[at]
 
-		if !type_is_scalar_or_vector(c, at) || ty.scalar == .Bool {
+		if !type_is_scalar_or_vector(pg, at) || ty.scalar == .Bool {
 			compile_error(
-				c,
+				pg,
 				tok.file,
 				tok.line,
 				"'%s' cannot take a '%s'",
 				tok.text,
-				type_name(c, at),
+				type_name(pg, at),
 			)
 			return T_NONE
 		}
@@ -176,12 +176,12 @@ unify_builtin_args :: proc(
 	}
 
 	for a, a_idx in args {
-		at := c.exprs[a].type
-		ty := c.types[at]
+		at := pg.exprs[a].type
+		ty := pg.types[at]
 
 		if int(ty.size) != size && !(ty.size == 1 && a_idx in scalar_ok) {
 			compile_error(
-				c,
+				pg,
 				tok.file,
 				tok.line,
 				"The arguments of '%s' have different sizes",
@@ -190,13 +190,14 @@ unify_builtin_args :: proc(
 			return T_NONE
 		}
 
-		args[a_idx] = make_cast(c, a, retype(c, at, base))
+		args[a_idx] = make_cast(pg, a, retype(pg, at, base))
 	}
 
 	return type_vec(base, size)
 }
 
-check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: Token) -> Type_Index {
+check_builtin_call :: proc(ps: ^Parser, b: Builtin, args: []Expr_Index, tok: Token) -> Type_Index {
+	pg := ps.pg
 	count := len(args)
 	min_args := 1
 	max_args := 1
@@ -226,7 +227,7 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 
 	if count < min_args || count > max_args {
 		compile_error(
-			c,
+			pg,
 			tok.file,
 			tok.line,
 			"'%s' takes %d arguments but got %d",
@@ -243,23 +244,23 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 	case .Radians, .Degrees, .Sin, .Cos, .Tan, .Asin, .Acos, .Atan, .Sinh, .Cosh, .Tanh, .Pow, .Exp,
 	     .Log, .Exp2, .Log2, .Sqrt, .Inversesqrt, .Floor, .Trunc, .Round, .Ceil, .Fract, .Normalize,
 	     .Reflect, .DFdx, .DFdy, .Fwidth:
-		return unify_builtin_args(c, args, true, {}, tok)
+		return unify_builtin_args(pg, args, true, {}, tok)
 
 	case .Length, .Distance, .Dot:
-		unify_builtin_args(c, args, true, {}, tok)
+		unify_builtin_args(pg, args, true, {}, tok)
 		return T_FLOAT
 
 	case .Abs, .Sign:
-		t := unify_builtin_args(c, args, false, {}, tok)
+		t := unify_builtin_args(pg, args, false, {}, tok)
 
-		if c.types[t].scalar == .Uint {
+		if pg.types[t].scalar == .Uint {
 			compile_error(
-				c,
+				pg,
 				tok.file,
 				tok.line,
 				"'%s' cannot take a '%s'",
 				tok.text,
-				type_name(c, t),
+				type_name(pg, t),
 			)
 			return T_NONE
 		}
@@ -267,38 +268,38 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		return t
 
 	case .Mod:
-		return unify_builtin_args(c, args, true, { 1 }, tok)
+		return unify_builtin_args(pg, args, true, { 1 }, tok)
 
 	case .Min, .Max:
-		return unify_builtin_args(c, args, false, { 1 }, tok)
+		return unify_builtin_args(pg, args, false, { 1 }, tok)
 
 	case .Clamp:
-		t := unify_builtin_args(c, args, false, { 1, 2 }, tok)
+		t := unify_builtin_args(pg, args, false, { 1, 2 }, tok)
 
-		if c.failed {
+		if pg.failed {
 			return T_NONE
 		}
 
-		if c.types[c.exprs[args[1]].type].size != c.types[c.exprs[args[2]].type].size {
-			compile_error(c, tok.file, tok.line, "The limits of 'clamp' must have the same size")
+		if pg.types[pg.exprs[args[1]].type].size != pg.types[pg.exprs[args[2]].type].size {
+			compile_error(pg, tok.file, tok.line, "The limits of 'clamp' must have the same size")
 			return T_NONE
 		}
 
 		return t
 
 	case .Mix:
-		selector := c.types[c.exprs[args[2]].type]
+		selector := pg.types[pg.exprs[args[2]].type]
 
 		if selector.scalar == .Bool {
-			t := unify_builtin_args(c, args[:2], true, {}, tok)
+			t := unify_builtin_args(pg, args[:2], true, {}, tok)
 
-			if c.failed {
+			if pg.failed {
 				return T_NONE
 			}
 
-			if selector.size != c.types[t].size {
+			if selector.size != pg.types[t].size {
 				compile_error(
-					c,
+					pg,
 					tok.file,
 					tok.line,
 					"The selector of 'mix' must have the same size as the values",
@@ -309,21 +310,21 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 			return t
 		}
 
-		return unify_builtin_args(c, args, true, { 2 }, tok)
+		return unify_builtin_args(pg, args, true, { 2 }, tok)
 
 	case .Step:
-		return unify_builtin_args(c, args, true, { 0 }, tok)
+		return unify_builtin_args(pg, args, true, { 0 }, tok)
 
 	case .Smoothstep:
-		t := unify_builtin_args(c, args, true, { 0, 1 }, tok)
+		t := unify_builtin_args(pg, args, true, { 0, 1 }, tok)
 
-		if c.failed {
+		if pg.failed {
 			return T_NONE
 		}
 
-		if c.types[c.exprs[args[0]].type].size != c.types[c.exprs[args[1]].type].size {
+		if pg.types[pg.exprs[args[0]].type].size != pg.types[pg.exprs[args[1]].type].size {
 			compile_error(
-				c,
+				pg,
 				tok.file,
 				tok.line,
 				"The edges of 'smoothstep' must have the same size",
@@ -334,47 +335,47 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		return t
 
 	case .Cross:
-		t := unify_builtin_args(c, args, true, {}, tok)
+		t := unify_builtin_args(pg, args, true, {}, tok)
 
-		if c.failed {
+		if pg.failed {
 			return T_NONE
 		}
 
 		if t != T_VEC3 {
-			compile_error(c, tok.file, tok.line, "'cross' needs two vec3")
+			compile_error(pg, tok.file, tok.line, "'cross' needs two vec3")
 			return T_NONE
 		}
 
 		return t
 
 	case .Refract:
-		t := unify_builtin_args(c, args[:2], true, {}, tok)
+		t := unify_builtin_args(pg, args[:2], true, {}, tok)
 
-		if c.failed {
+		if pg.failed {
 			return T_NONE
 		}
 
-		args[2] = convert_to(c, args[2], T_FLOAT, "the last argument of 'refract'")
+		args[2] = convert_to(pg, args[2], T_FLOAT, "the last argument of 'refract'")
 		return t
 
 	case .Matrix_Comp_Mult, .Transpose, .Inverse, .Determinant:
-		t := c.exprs[args[0]].type
+		t := pg.exprs[args[0]].type
 
-		if c.types[t].kind != .Matrix {
+		if pg.types[t].kind != .Matrix {
 			compile_error(
-				c,
+				pg,
 				tok.file,
 				tok.line,
 				"'%s' needs a matrix but got '%s'",
 				tok.text,
-				type_name(c, t),
+				type_name(pg, t),
 			)
 			return T_NONE
 		}
 
-		if count == 2 && c.exprs[args[1]].type != t {
+		if count == 2 && pg.exprs[args[1]].type != t {
 			compile_error(
-				c,
+				pg,
 				tok.file,
 				tok.line,
 				"'%s' needs two matrices of the same size",
@@ -390,24 +391,24 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		return t
 
 	case .Less_Than, .Less_Than_Equal, .Greater_Than, .Greater_Than_Equal, .Equal, .Not_Equal:
-		ta := c.exprs[args[0]].type
-		tb := c.exprs[args[1]].type
+		ta := pg.exprs[args[0]].type
+		tb := pg.exprs[args[1]].type
 
-		if c.types[ta].kind != .Vector || c.types[tb].kind != .Vector {
-			compile_error(c, tok.file, tok.line, "'%s' needs two vectors", tok.text)
+		if pg.types[ta].kind != .Vector || pg.types[tb].kind != .Vector {
+			compile_error(pg, tok.file, tok.line, "'%s' needs two vectors", tok.text)
 			return T_NONE
 		}
 
-		if c.types[ta].scalar == .Bool {
+		if pg.types[ta].scalar == .Bool {
 			if ta != tb || (b != .Equal && b != .Not_Equal) {
 				compile_error(
-					c,
+					pg,
 					tok.file,
 					tok.line,
 					"'%s' cannot take '%s' and '%s'",
 					tok.text,
-					type_name(c, ta),
-					type_name(c, tb),
+					type_name(pg, ta),
+					type_name(pg, tb),
 				)
 				return T_NONE
 			}
@@ -415,25 +416,25 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 			return ta
 		}
 
-		t := unify_builtin_args(c, args, false, {}, tok)
+		t := unify_builtin_args(pg, args, false, {}, tok)
 
-		if c.failed {
+		if pg.failed {
 			return T_NONE
 		}
 
-		return type_vec(.Bool, int(c.types[t].size))
+		return type_vec(.Bool, int(pg.types[t].size))
 
 	case .Any, .All, .Not:
-		t := c.exprs[args[0]].type
+		t := pg.exprs[args[0]].type
 
-		if c.types[t].kind != .Vector || c.types[t].scalar != .Bool {
+		if pg.types[t].kind != .Vector || pg.types[t].scalar != .Bool {
 			compile_error(
-				c,
+				pg,
 				tok.file,
 				tok.line,
 				"'%s' needs a bvec but got '%s'",
 				tok.text,
-				type_name(c, t),
+				type_name(pg, t),
 			)
 			return T_NONE
 		}
@@ -445,9 +446,9 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		return T_BOOL
 
 	case .Texture, .Texture_Lod, .Texture_Grad, .Texel_Fetch, .Texture_Size:
-		if c.exprs[args[0]].type != T_SAMPLER_2D {
+		if pg.exprs[args[0]].type != T_SAMPLER_2D {
 			compile_error(
-				c,
+				pg,
 				tok.file,
 				tok.line,
 				"The first argument of '%s' must be a sampler2D",
@@ -457,27 +458,27 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 		}
 
 		if b == .Texture_Size {
-			args[1] = convert_to(c, args[1], T_INT, "the mip level")
+			args[1] = convert_to(pg, args[1], T_INT, "the mip level")
 			return T_IVEC2
 		}
 
 		if b == .Texel_Fetch {
-			args[1] = convert_to(c, args[1], T_IVEC2, "the texel position")
-			args[2] = convert_to(c, args[2], T_INT, "the mip level")
+			args[1] = convert_to(pg, args[1], T_IVEC2, "the texel position")
+			args[2] = convert_to(pg, args[2], T_INT, "the mip level")
 			return T_VEC4
 		}
 
-		args[1] = convert_to(c, args[1], T_VEC2, "the texture coordinate")
+		args[1] = convert_to(pg, args[1], T_VEC2, "the texture coordinate")
 
 		if b == .Texture_Grad {
-			args[2] = convert_to(c, args[2], T_VEC2, "the x gradient")
-			args[3] = convert_to(c, args[3], T_VEC2, "the y gradient")
+			args[2] = convert_to(pg, args[2], T_VEC2, "the x gradient")
+			args[3] = convert_to(pg, args[3], T_VEC2, "the y gradient")
 			return T_VEC4
 		}
 
 		if count == 3 {
 			args[2] = convert_to(
-				c,
+				pg,
 				args[2],
 				T_FLOAT,
 				b == .Texture ? "the mip bias" : "the mip level",
@@ -485,7 +486,7 @@ check_builtin_call :: proc(c: ^Compiler, b: Builtin, args: []Expr_Index, tok: To
 
 			if b == .Texture {
 				mark_fragment_only(
-					c,
+					ps,
 					Token { file = tok.file, line = tok.line, text = "texture with a mip bias" },
 				)
 			}

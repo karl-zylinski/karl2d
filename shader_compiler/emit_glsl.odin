@@ -9,7 +9,7 @@ CONSTANTS_BLOCK_NAME :: "Karl2D_Constants"
 FRAG_COORD_FLIP_NAME :: "karl2d_frag_coord_flip"
 
 Glsl_Emitter :: struct {
-	c: ^Compiler,
+	pg: ^Program,
 	b: strings.Builder,
 	file: u16,
 	line: i32,
@@ -67,10 +67,10 @@ glsl_sync_line :: proc(g: ^Glsl_Emitter, file: u16, line: i32) {
 }
 
 glsl_type :: proc(g: ^Glsl_Emitter, t: Type_Index) {
-	ty := g.c.types[t]
+	ty := g.pg.types[t]
 
 	if ty.kind == .Array {
-		glsl_w(g, g.c.types[ty.elem].name)
+		glsl_w(g, g.pg.types[ty.elem].name)
 		return
 	}
 
@@ -78,7 +78,7 @@ glsl_type :: proc(g: ^Glsl_Emitter, t: Type_Index) {
 }
 
 glsl_array_suffix :: proc(g: ^Glsl_Emitter, t: Type_Index) {
-	ty := g.c.types[t]
+	ty := g.pg.types[t]
 
 	if ty.kind != .Array {
 		return
@@ -181,21 +181,21 @@ glsl_args :: proc(g: ^Glsl_Emitter, ex: Expr) {
 			glsl_w(g, ", ")
 		}
 
-		glsl_expr(g, g.c.expr_args[ex.args_start + i], true)
+		glsl_expr(g, g.pg.expr_args[ex.args_start + i], true)
 	}
 
 	glsl_w(g, ")")
 }
 
 glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
-	c := g.c
-	ex := c.exprs[e]
+	pg := g.pg
+	ex := pg.exprs[e]
 
 	switch ex.kind {
 	case .None:
 
 	case .Literal:
-		switch c.types[ex.type].scalar {
+		switch pg.types[ex.type].scalar {
 		case .Float:
 			glsl_float(g, ex.fval)
 
@@ -219,17 +219,17 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 		}
 
 	case .Var:
-		if c.vars[ex.var].builtin == .Frag_Coord {
+		if pg.vars[ex.var].builtin == .Frag_Coord {
 			glsl_w(g, "karl2d_frag_coord")
 		} else {
-			glsl_w(g, c.vars[ex.var].name)
+			glsl_w(g, pg.vars[ex.var].name)
 		}
 
 	case .Binary:
 		if ex.op == .Percent &&
-		   c.types[ex.type].scalar == .Int &&
-		   expr_is_pure(c, ex.a) &&
-		   expr_is_pure(c, ex.b) {
+		   pg.types[ex.type].scalar == .Int &&
+		   expr_is_pure(pg, ex.a) &&
+		   expr_is_pure(pg, ex.b) {
 			glsl_w(g, "(")
 			glsl_expr(g, ex.a, false)
 			glsl_w(g, " - (")
@@ -275,9 +275,9 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 		}
 
 		if ex.op == .Mod_Assign &&
-		   c.types[ex.type].scalar == .Int &&
-		   expr_is_pure(c, ex.a) &&
-		   expr_is_pure(c, ex.b) {
+		   pg.types[ex.type].scalar == .Int &&
+		   expr_is_pure(pg, ex.a) &&
+		   expr_is_pure(pg, ex.b) {
 			glsl_expr(g, ex.a, false)
 			glsl_w(g, " = (")
 			glsl_expr(g, ex.a, false)
@@ -316,7 +316,7 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 		glsl_w(g, ")")
 
 	case .Call:
-		glsl_func_name(g, c.funcs[ex.func].name)
+		glsl_func_name(g, pg.funcs[ex.func].name)
 		glsl_args(g, ex)
 
 	case .Builtin_Call:
@@ -343,7 +343,7 @@ glsl_expr :: proc(g: ^Glsl_Emitter, e: Expr_Index, top: bool) {
 	case .Field:
 		glsl_expr(g, ex.a, false)
 		glsl_w(g, ".")
-		glsl_w(g, c.types[c.exprs[ex.a].type].fields[ex.field].name)
+		glsl_w(g, pg.types[pg.exprs[ex.a].type].fields[ex.field].name)
 
 	case .Swizzle:
 		glsl_expr(g, ex.a, false)
@@ -393,8 +393,8 @@ glsl_body :: proc(g: ^Glsl_Emitter, s: Stmt_Index) {
 	}
 
 	if s != 0 {
-		if g.c.stmts[s].kind == .Block {
-			glsl_stmts(g, g.c.stmts[s].first)
+		if g.pg.stmts[s].kind == .Block {
+			glsl_stmts(g, g.pg.stmts[s].first)
 		} else {
 			glsl_stmts(g, s)
 		}
@@ -406,11 +406,11 @@ glsl_body :: proc(g: ^Glsl_Emitter, s: Stmt_Index) {
 }
 
 glsl_stmts :: proc(g: ^Glsl_Emitter, first: Stmt_Index) {
-	c := g.c
+	pg := g.pg
 	s := first
 
 	for s != 0 {
-		st := c.stmts[s]
+		st := pg.stmts[s]
 
 		if st.kind == .None {
 			s = st.next
@@ -433,7 +433,7 @@ glsl_stmts :: proc(g: ^Glsl_Emitter, first: Stmt_Index) {
 			glsl_w(g, "}")
 
 		case .Decl:
-			glsl_decl_body(g, c.vars[st.var], st.expr)
+			glsl_decl_body(g, pg.vars[st.var], st.expr)
 			glsl_w(g, ";")
 
 		case .Expr:
@@ -456,14 +456,14 @@ glsl_stmts :: proc(g: ^Glsl_Emitter, first: Stmt_Index) {
 			init := st.first
 
 			for init != 0 {
-				is := c.stmts[init]
+				is := pg.stmts[init]
 
 				if is.kind == .Decl {
 					if init == st.first {
-						glsl_decl_body(g, c.vars[is.var], is.expr)
+						glsl_decl_body(g, pg.vars[is.var], is.expr)
 					} else {
 						glsl_w(g, ", ")
-						glsl_w(g, c.vars[is.var].name)
+						glsl_w(g, pg.vars[is.var].name)
 
 						if is.expr != 0 {
 							glsl_w(g, " = ")
@@ -573,7 +573,7 @@ glsl_func_name :: proc(g: ^Glsl_Emitter, name: string) {
 }
 
 glsl_signature :: proc(g: ^Glsl_Emitter, f: Func) {
-	c := g.c
+	pg := g.pg
 	glsl_type(g, f.return_type)
 	glsl_array_suffix(g, f.return_type)
 	glsl_w(g, " ")
@@ -585,7 +585,7 @@ glsl_signature :: proc(g: ^Glsl_Emitter, f: Func) {
 			glsl_w(g, ", ")
 		}
 
-		v := c.vars[p]
+		v := pg.vars[p]
 
 		if v.is_const {
 			glsl_w(g, "const ")
@@ -610,13 +610,13 @@ glsl_interpolation :: proc(g: ^Glsl_Emitter, v: Var) {
 	}
 }
 
-emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
+emit_glsl :: proc(pg: ^Program, stage: Stage, es: bool) -> []u8 {
 	g := Glsl_Emitter {
-		c = c,
+		pg = pg,
 		line = 1,
 	}
 
-	strings.builder_init(&g.b, 0, 4096, c.allocator)
+	strings.builder_init(&g.b, 0, 4096, pg.allocator)
 
 	if es {
 		glsl_w(&g, "#version 300 es")
@@ -632,12 +632,12 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 		glsl_nl(&g)
 	}
 
-	for d in c.decls {
+	for d in pg.decls {
 		if d.kind != .Struct {
 			continue
 		}
 
-		ty := c.types[d.index]
+		ty := pg.types[d.index]
 
 		if ty.stage != .Shared && ty.stage != stage {
 			continue
@@ -659,21 +659,21 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 		glsl_nl(&g)
 	}
 
-	if len(c.uniforms) > 0 || c.uses_frag_coord_flip {
+	if len(pg.uniforms) > 0 || pg.uses_frag_coord_flip {
 		glsl_w(&g, "layout(std140) uniform ")
 		glsl_w(&g, CONSTANTS_BLOCK_NAME)
 		glsl_w(&g, " {")
 		glsl_nl(&g)
 
-		for u in c.uniforms {
-			v := c.vars[u]
+		for u in pg.uniforms {
+			v := pg.vars[u]
 			glsl_w(&g, "\t")
 			glsl_declarator(&g, v.type, v.name)
 			glsl_w(&g, ";")
 			glsl_nl(&g)
 		}
 
-		if c.uses_frag_coord_flip {
+		if pg.uses_frag_coord_flip {
 			glsl_w(&g, "	vec2 " + FRAG_COORD_FLIP_NAME + ";")
 			glsl_nl(&g)
 		}
@@ -682,8 +682,8 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 		glsl_nl(&g)
 	}
 
-	for t in c.textures {
-		v := c.vars[t]
+	for t in pg.textures {
+		v := pg.vars[t]
 
 		if stage not_in v.used {
 			continue
@@ -696,8 +696,8 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 	}
 
 	if stage == .Vertex {
-		for i in c.inputs {
-			v := c.vars[i]
+		for i in pg.inputs {
+			v := pg.vars[i]
 			glsl_w(&g, "layout(location = ")
 			strings.write_int(&g.b, int(v.location))
 			glsl_w(&g, ") in ")
@@ -706,8 +706,8 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 			glsl_nl(&g)
 		}
 
-		for vary in c.varyings {
-			v := c.vars[vary.vertex_var]
+		for link in pg.stage_links {
+			v := pg.vars[link.vertex_var]
 			glsl_interpolation(&g, v)
 			glsl_w(&g, "out ")
 			glsl_declarator(&g, v.type, v.name)
@@ -715,12 +715,12 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 			glsl_nl(&g)
 		}
 	} else {
-		for vary in c.varyings {
-			if vary.fragment_var == 0 {
+		for link in pg.stage_links {
+			if link.fragment_var == 0 {
 				continue
 			}
 
-			v := c.vars[vary.fragment_var]
+			v := pg.vars[link.fragment_var]
 			glsl_interpolation(&g, v)
 			glsl_w(&g, "in ")
 			glsl_declarator(&g, v.type, v.name)
@@ -728,24 +728,24 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 			glsl_nl(&g)
 		}
 
-		out := c.vars[c.frag_output]
+		out := pg.vars[pg.frag_output]
 		glsl_w(&g, "out vec4 ")
 		glsl_w(&g, out.name)
 		glsl_w(&g, ";")
 		glsl_nl(&g)
 
-		if c.uses_frag_coord_flip {
+		if pg.uses_frag_coord_flip {
 			glsl_w(&g, "vec4 karl2d_frag_coord;")
 			glsl_nl(&g)
 		}
 	}
 
-	for d in c.decls {
+	for d in pg.decls {
 		if d.kind != .Func {
 			continue
 		}
 
-		f := c.funcs[d.index]
+		f := pg.funcs[d.index]
 
 		if stage not_in f.used || f.name == "main" {
 			continue
@@ -756,12 +756,12 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 		glsl_nl(&g)
 	}
 
-	for d in c.decls {
+	for d in pg.decls {
 		switch d.kind {
 		case .Struct:
 
 		case .Var:
-			v := c.vars[d.index]
+			v := pg.vars[d.index]
 
 			if v.kind != .Global || stage not_in v.used {
 				continue
@@ -773,16 +773,16 @@ emit_glsl :: proc(c: ^Compiler, stage: Stage, es: bool) -> []u8 {
 			glsl_nl(&g)
 
 		case .Func:
-			f := c.funcs[d.index]
+			f := pg.funcs[d.index]
 
 			if stage not_in f.used {
 				continue
 			}
 
 			glsl_sync_line(&g, f.file, f.line)
-			g.frag_coord_prologue = c.uses_frag_coord_flip && stage == .Fragment && Func_Index(
+			g.frag_coord_prologue = pg.uses_frag_coord_flip && stage == .Fragment && Func_Index(
 				d.index,
-			) == c.main_funcs[stage]
+			) == pg.main_funcs[stage]
 			glsl_signature(&g, f)
 			glsl_body(&g, f.body)
 			glsl_nl(&g)

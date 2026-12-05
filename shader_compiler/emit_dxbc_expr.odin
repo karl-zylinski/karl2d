@@ -3,7 +3,7 @@
 package karl2d_shader_compiler
 
 dx_keep :: proc(g: ^Dx, v: Dx_Value, later: Expr_Index) -> Dx_Value {
-	if v.space == .Imm || expr_is_pure(g.c, later) {
+	if v.space == .Imm || expr_is_pure(g.pg, later) {
 		return v
 	}
 
@@ -78,8 +78,8 @@ dx_index_register :: proc(g: ^Dx, index: Dx_Value, scale: u32, base: Dx_Value) -
 }
 
 dx_place :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
-	c := g.c
-	ex := c.exprs[e]
+	pg := g.pg
+	ex := pg.exprs[e]
 
 	#partial switch ex.kind {
 	case .Var:
@@ -87,7 +87,7 @@ dx_place :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 
 	case .Field:
 		base := dx_place(g, ex.a)
-		field := c.types[c.exprs[ex.a].type].fields[ex.field]
+		field := pg.types[pg.exprs[ex.a].type].fields[ex.field]
 		return dx_sub(g, base, int(field.offset), ex.type)
 
 	case .Swizzle:
@@ -101,8 +101,8 @@ dx_place :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 
 	case .Index:
 		base := dx_place(g, ex.a)
-		base_type := c.types[c.exprs[ex.a].type]
-		index_expr := c.exprs[ex.b]
+		base_type := pg.types[pg.exprs[ex.a].type]
+		index_expr := pg.exprs[ex.b]
 
 		if base_type.kind == .Vector {
 			if base.dyn_component {
@@ -125,7 +125,7 @@ dx_place :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 		stride := 16
 
 		if base_type.kind == .Array {
-			stride = type_array_stride(c, c.exprs[ex.a].type)
+			stride = type_array_stride(pg, pg.exprs[ex.a].type)
 		}
 
 		if index_expr.kind == .Literal {
@@ -133,7 +133,7 @@ dx_place :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 		}
 
 		if base.space != .Indexable && base.space != .Constants {
-			scratch := dx_indexable(g, c.exprs[ex.a].type)
+			scratch := dx_indexable(g, pg.exprs[ex.a].type)
 			dx_copy(g, scratch, base)
 			base = scratch
 		}
@@ -149,9 +149,9 @@ dx_place :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 }
 
 dx_convert :: proc(g: ^Dx, v: Dx_Value, from: Type_Index, to: Type_Index) -> Dx_Value {
-	c := g.c
-	fs := c.types[from].scalar
-	ts := c.types[to].scalar
+	pg := g.pg
+	fs := pg.types[from].scalar
+	ts := pg.types[to].scalar
 
 	if fs == ts {
 		r := v
@@ -201,11 +201,11 @@ dx_column :: proc(m: Dx_Value, k: int, n: int) -> Dx_Value {
 }
 
 dx_div_int :: proc(g: ^Dx, t: Type_Index, a: Dx_Value, b: Dx_Value, remainder: bool) -> Dx_Value {
-	c := g.c
-	unsigned := retype(c, t, .Uint)
+	pg := g.pg
+	unsigned := retype(pg, t, .Uint)
 	abs_a := a
 	abs_b := b
-	signed := c.types[t].scalar == .Int
+	signed := pg.types[t].scalar == .Int
 
 	if signed {
 		abs_a = dx_new(g, DX_IMAX, unsigned, a, dx_neg(g, a))
@@ -281,8 +281,8 @@ dx_dot :: proc(g: ^Dx, a: Dx_Value, b: Dx_Value, n: int) -> Dx_Value {
 }
 
 dx_equal :: proc(g: ^Dx, t: Type_Index, a: Dx_Value, b: Dx_Value) -> Dx_Value {
-	c := g.c
-	ty := c.types[t]
+	pg := g.pg
+	ty := pg.types[t]
 
 	#partial switch ty.kind {
 	case .Scalar, .Vector:
@@ -297,7 +297,7 @@ dx_equal :: proc(g: ^Dx, t: Type_Index, a: Dx_Value, b: Dx_Value) -> Dx_Value {
 		stride := 16
 
 		if ty.kind == .Array {
-			stride = type_array_stride(c, t)
+			stride = type_array_stride(pg, t)
 		}
 
 		for i in 0..<count {
@@ -346,10 +346,10 @@ dx_binop :: proc(
 	a: Dx_Value,
 	b: Dx_Value,
 ) -> Dx_Value {
-	c := g.c
-	result := c.types[t]
-	at := c.types[ta]
-	bt := c.types[tb]
+	pg := g.pg
+	result := pg.types[t]
+	at := pg.types[ta]
+	bt := pg.types[tb]
 
 	#partial switch op {
 	case .Eq_Eq:
@@ -475,18 +475,18 @@ dx_binop :: proc(
 }
 
 dx_construct :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
-	c := g.c
-	ty := c.types[ex.type]
-	args := c.expr_args[ex.args_start:ex.args_start + ex.args_count]
-	first_type := c.exprs[args[0]].type
-	first := c.types[first_type]
+	pg := g.pg
+	ty := pg.types[ex.type]
+	args := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
+	first_type := pg.exprs[args[0]].type
+	first := pg.types[first_type]
 
 	if ty.kind == .Struct || ty.kind == .Array {
 		out := dx_temp(g, ex.type)
 		stride := 16
 
 		if ty.kind == .Array {
-			stride = type_array_stride(c, ex.type)
+			stride = type_array_stride(pg, ex.type)
 		}
 
 		for a, a_idx in args {
@@ -510,7 +510,7 @@ dx_construct :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 		literals := true
 
 		for a in args {
-			if c.exprs[a].kind != .Literal {
+			if pg.exprs[a].kind != .Literal {
 				literals = false
 				break
 			}
@@ -553,7 +553,7 @@ dx_construct :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 
 		for a in args {
 			value := dx_expr(g, a)
-			arg_type := c.types[c.exprs[a].type]
+			arg_type := pg.types[pg.exprs[a].type]
 
 			if arg_type.kind == .Matrix {
 				m := int(arg_type.size)
@@ -760,7 +760,7 @@ dx_inverse :: proc(g: ^Dx, m: Dx_Value, n: int, t: Type_Index) -> Dx_Value {
 }
 
 dx_atan :: proc(g: ^Dx, t: Type_Index, y: Dx_Value, x: Dx_Value, two_args: bool) -> Dx_Value {
-	bool_type := retype(g.c, t, .Bool)
+	bool_type := retype(g.pg, t, .Bool)
 	abs_x := dx_abs(x)
 	abs_y := two_args ? dx_abs(y) : dx_imm_f(1)
 	r := dx_new(g, DX_MAX, t, abs_x, abs_y)
@@ -803,7 +803,7 @@ dx_atan :: proc(g: ^Dx, t: Type_Index, y: Dx_Value, x: Dx_Value, two_args: bool)
 }
 
 dx_acos :: proc(g: ^Dx, t: Type_Index, x: Dx_Value) -> Dx_Value {
-	bool_type := retype(g.c, t, .Bool)
+	bool_type := retype(g.pg, t, .Bool)
 	abs_x := dx_abs(x)
 	r := dx_new(g, DX_MAD, t, abs_x, dx_imm_f(-0.0187293), dx_imm_f(0.0742610))
 	dx_ins(g, DX_MAD, r, r, abs_x, dx_imm_f(-0.2121144))
@@ -843,14 +843,14 @@ dx_sample :: proc(
 }
 
 dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
-	c := g.c
-	arg_exprs := c.expr_args[ex.args_start:ex.args_start + ex.args_count]
+	pg := g.pg
+	arg_exprs := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
 	t := ex.type
 	a: [4]Dx_Value
 	at: [4]Type_Index
 
 	for arg, i in arg_exprs {
-		at[i] = c.exprs[arg].type
+		at[i] = pg.exprs[arg].type
 
 		if at[i] == T_SAMPLER_2D {
 			a[i] = dx_place(g, arg)
@@ -866,9 +866,9 @@ dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 		a[i] = value
 	}
 
-	scalar := c.types[at[0]].scalar
-	n := int(c.types[at[0]].size)
-	bool_type := retype(c, t, .Bool)
+	scalar := pg.types[at[0]].scalar
+	n := int(pg.types[at[0]].size)
+	bool_type := retype(pg, t, .Bool)
 
 	switch ex.builtin {
 	case .None:
@@ -949,7 +949,7 @@ dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 		return dx_new(g, DX_DIV, t, diff, sum)
 
 	case .Pow:
-		exponent, exponent_ok := opt_splat_value(c, arg_exprs[1])
+		exponent, exponent_ok := opt_splat_value(pg, arg_exprs[1])
 
 		if exponent_ok && (exponent == 2 || exponent == 3 || exponent == 4) {
 			r := dx_new(g, DX_MUL, t, a[0], a[0])
@@ -1015,9 +1015,9 @@ dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 			a[0],
 			is_float ? dx_imm_f(0) : dx_imm_u(0),
 		)
-		positive.type = retype(c, t, .Int)
+		positive.type = retype(pg, t, .Int)
 		negative.type = positive.type
-		r := dx_new(g, DX_IADD, retype(c, t, .Int), dx_neg(g, positive), negative)
+		r := dx_new(g, DX_IADD, retype(pg, t, .Int), dx_neg(g, positive), negative)
 
 		if is_float {
 			return dx_new(g, DX_ITOF, t, r)
@@ -1076,7 +1076,7 @@ dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 		return r
 
 	case .Mix:
-		if c.types[at[2]].scalar == .Bool {
+		if pg.types[at[2]].scalar == .Bool {
 			return dx_new(g, DX_MOVC, t, a[2], a[1], a[0])
 		}
 
@@ -1313,13 +1313,13 @@ dx_builtin :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 }
 
 dx_assign :: proc(g: ^Dx, ex: Expr, is_statement: bool, fresh_from: u32) -> Dx_Value {
-	c := g.c
+	pg := g.pg
 	loc := dx_place(g, ex.a)
 	value := dx_expr(g, ex.b)
 
 	if ex.op != .Assign {
 		old := dx_load(g, loc)
-		value = dx_binop(g, compound_op(ex.op), ex.type, ex.type, c.exprs[ex.b].type, old, value)
+		value = dx_binop(g, compound_op(ex.op), ex.type, ex.type, pg.exprs[ex.b].type, old, value)
 	}
 
 	if is_statement && !loc.dyn_component {
@@ -1332,14 +1332,14 @@ dx_assign :: proc(g: ^Dx, ex: Expr, is_statement: bool, fresh_from: u32) -> Dx_V
 }
 
 dx_expr :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
-	c := g.c
-	ex := c.exprs[e]
+	pg := g.pg
+	ex := pg.exprs[e]
 
 	switch ex.kind {
 	case .None:
 
 	case .Literal:
-		if c.types[ex.type].scalar == .Float {
+		if pg.types[ex.type].scalar == .Float {
 			return dx_imm_f(f32(ex.fval))
 		}
 
@@ -1355,7 +1355,7 @@ dx_expr :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 	case .Binary:
 		short_circuit := ex.op == .And_And || ex.op == .Or_Or
 
-		if short_circuit && !expr_is_pure(c, ex.b) {
+		if short_circuit && !expr_is_pure(pg, ex.b) {
 			result := dx_temp(g, T_BOOL)
 			dx_ins(g, DX_MOV, result, dx_expr(g, ex.a))
 			dx_test(g, ex.op == .And_And ? DX_IF | DX_TEST_NZ : DX_IF, result)
@@ -1366,13 +1366,13 @@ dx_expr :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 
 		a := dx_keep(g, dx_expr(g, ex.a), ex.b)
 		b := dx_expr(g, ex.b)
-		return dx_binop(g, ex.op, ex.type, c.exprs[ex.a].type, c.exprs[ex.b].type, a, b)
+		return dx_binop(g, ex.op, ex.type, pg.exprs[ex.a].type, pg.exprs[ex.b].type, a, b)
 
 	case .Unary:
 		if ex.op == .Inc || ex.op == .Dec {
 			loc := dx_place(g, ex.a)
 			old := dx_load(g, loc)
-			scalar_type := type_vec(c.types[ex.type].scalar, 1)
+			scalar_type := type_vec(pg.types[ex.type].scalar, 1)
 			one := scalar_type == T_FLOAT ? dx_imm_f(1) : dx_imm_u(1, scalar_type)
 
 			if ex.postfix {
@@ -1395,7 +1395,7 @@ dx_expr :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 		}
 
 		a := dx_expr(g, ex.a)
-		ty := c.types[ex.type]
+		ty := pg.types[ex.type]
 
 		#partial switch ex.op {
 		case .Not, .Tilde:
@@ -1431,10 +1431,10 @@ dx_expr :: proc(g: ^Dx, e: Expr_Index) -> Dx_Value {
 
 	case .Ternary:
 		cond := dx_expr(g, ex.a)
-		ty := c.types[ex.type]
+		ty := pg.types[ex.type]
 
-		if expr_is_pure(c, ex.b) &&
-		   expr_is_pure(c, ex.c) &&
+		if expr_is_pure(pg, ex.b) &&
+		   expr_is_pure(pg, ex.c) &&
 		   (ty.kind == .Scalar || ty.kind == .Vector) {
 			a := dx_expr(g, ex.b)
 			b := dx_expr(g, ex.c)

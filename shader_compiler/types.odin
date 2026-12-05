@@ -65,29 +65,29 @@ T_MAT4 :: Type_Index(20)
 T_SAMPLER_2D :: Type_Index(21)
 T_FIRST_USER :: Type_Index(22)
 
-init_types :: proc(c: ^Compiler) {
-	append(&c.types, Type {})
-	append(&c.types, Type { kind = .Void, name = "void" })
-	append(&c.types, Type { kind = .Scalar, scalar = .Bool, size = 1, name = "bool" })
-	append(&c.types, Type { kind = .Scalar, scalar = .Int, size = 1, name = "int" })
-	append(&c.types, Type { kind = .Scalar, scalar = .Uint, size = 1, name = "uint" })
-	append(&c.types, Type { kind = .Scalar, scalar = .Float, size = 1, name = "float" })
-	append(&c.types, Type { kind = .Vector, scalar = .Bool, size = 2, name = "bvec2" })
-	append(&c.types, Type { kind = .Vector, scalar = .Bool, size = 3, name = "bvec3" })
-	append(&c.types, Type { kind = .Vector, scalar = .Bool, size = 4, name = "bvec4" })
-	append(&c.types, Type { kind = .Vector, scalar = .Int, size = 2, name = "ivec2" })
-	append(&c.types, Type { kind = .Vector, scalar = .Int, size = 3, name = "ivec3" })
-	append(&c.types, Type { kind = .Vector, scalar = .Int, size = 4, name = "ivec4" })
-	append(&c.types, Type { kind = .Vector, scalar = .Uint, size = 2, name = "uvec2" })
-	append(&c.types, Type { kind = .Vector, scalar = .Uint, size = 3, name = "uvec3" })
-	append(&c.types, Type { kind = .Vector, scalar = .Uint, size = 4, name = "uvec4" })
-	append(&c.types, Type { kind = .Vector, scalar = .Float, size = 2, name = "vec2" })
-	append(&c.types, Type { kind = .Vector, scalar = .Float, size = 3, name = "vec3" })
-	append(&c.types, Type { kind = .Vector, scalar = .Float, size = 4, name = "vec4" })
-	append(&c.types, Type { kind = .Matrix, scalar = .Float, size = 2, name = "mat2" })
-	append(&c.types, Type { kind = .Matrix, scalar = .Float, size = 3, name = "mat3" })
-	append(&c.types, Type { kind = .Matrix, scalar = .Float, size = 4, name = "mat4" })
-	append(&c.types, Type { kind = .Sampler_2D, name = "sampler2D" })
+BUILTIN_TYPES :: []Type {
+	{},
+	{ kind = .Void, name = "void" },
+	{ kind = .Scalar, scalar = .Bool, size = 1, name = "bool" },
+	{ kind = .Scalar, scalar = .Int, size = 1, name = "int" },
+	{ kind = .Scalar, scalar = .Uint, size = 1, name = "uint" },
+	{ kind = .Scalar, scalar = .Float, size = 1, name = "float" },
+	{ kind = .Vector, scalar = .Bool, size = 2, name = "bvec2" },
+	{ kind = .Vector, scalar = .Bool, size = 3, name = "bvec3" },
+	{ kind = .Vector, scalar = .Bool, size = 4, name = "bvec4" },
+	{ kind = .Vector, scalar = .Int, size = 2, name = "ivec2" },
+	{ kind = .Vector, scalar = .Int, size = 3, name = "ivec3" },
+	{ kind = .Vector, scalar = .Int, size = 4, name = "ivec4" },
+	{ kind = .Vector, scalar = .Uint, size = 2, name = "uvec2" },
+	{ kind = .Vector, scalar = .Uint, size = 3, name = "uvec3" },
+	{ kind = .Vector, scalar = .Uint, size = 4, name = "uvec4" },
+	{ kind = .Vector, scalar = .Float, size = 2, name = "vec2" },
+	{ kind = .Vector, scalar = .Float, size = 3, name = "vec3" },
+	{ kind = .Vector, scalar = .Float, size = 4, name = "vec4" },
+	{ kind = .Matrix, scalar = .Float, size = 2, name = "mat2" },
+	{ kind = .Matrix, scalar = .Float, size = 3, name = "mat3" },
+	{ kind = .Matrix, scalar = .Float, size = 4, name = "mat4" },
+	{ kind = .Sampler_2D, name = "sampler2D" },
 }
 
 type_vec :: proc(scalar: Scalar, size: int) -> Type_Index {
@@ -102,21 +102,21 @@ type_mat :: proc(size: int) -> Type_Index {
 	return Type_Index(int(T_MAT2) + size - 2)
 }
 
-type_array :: proc(c: ^Compiler, elem: Type_Index, length: int) -> Type_Index {
-	for i in int(T_FIRST_USER)..<len(c.types) {
-		t := c.types[i]
+type_array :: proc(pg: ^Program, elem: Type_Index, length: int) -> Type_Index {
+	for i in int(T_FIRST_USER)..<len(pg.types) {
+		t := pg.types[i]
 
 		if t.kind == .Array && t.elem == elem && int(t.len) == length {
 			return Type_Index(i)
 		}
 	}
 
-	append(&c.types, Type { kind = .Array, elem = elem, len = i32(length) })
-	return Type_Index(len(c.types) - 1)
+	append(&pg.types, Type { kind = .Array, elem = elem, len = i32(length) })
+	return Type_Index(len(pg.types) - 1)
 }
 
-type_is_numeric :: proc(c: ^Compiler, t: Type_Index) -> bool {
-	ty := c.types[t]
+type_is_numeric :: proc(pg: ^Program, t: Type_Index) -> bool {
+	ty := pg.types[t]
 
 	if ty.kind != .Scalar && ty.kind != .Vector && ty.kind != .Matrix {
 		return false
@@ -125,24 +125,24 @@ type_is_numeric :: proc(c: ^Compiler, t: Type_Index) -> bool {
 	return ty.scalar != .Bool
 }
 
-type_is_scalar_or_vector :: proc(c: ^Compiler, t: Type_Index) -> bool {
-	k := c.types[t].kind
+type_is_scalar_or_vector :: proc(pg: ^Program, t: Type_Index) -> bool {
+	k := pg.types[t].kind
 	return k == .Scalar || k == .Vector
 }
 
-type_contains_sampler :: proc(c: ^Compiler, t: Type_Index) -> bool {
-	ty := c.types[t]
+type_contains_sampler :: proc(pg: ^Program, t: Type_Index) -> bool {
+	ty := pg.types[t]
 
 	switch ty.kind {
 	case .Sampler_2D:
 		return true
 
 	case .Array:
-		return type_contains_sampler(c, ty.elem)
+		return type_contains_sampler(pg, ty.elem)
 
 	case .Struct:
 		for f in ty.fields {
-			if type_contains_sampler(c, f.type) {
+			if type_contains_sampler(pg, f.type) {
 				return true
 			}
 		}
@@ -153,19 +153,19 @@ type_contains_sampler :: proc(c: ^Compiler, t: Type_Index) -> bool {
 	return false
 }
 
-type_contains_bool :: proc(c: ^Compiler, t: Type_Index) -> bool {
-	ty := c.types[t]
+type_contains_bool :: proc(pg: ^Program, t: Type_Index) -> bool {
+	ty := pg.types[t]
 
 	#partial switch ty.kind {
 	case .Scalar, .Vector:
 		return ty.scalar == .Bool
 
 	case .Array:
-		return type_contains_bool(c, ty.elem)
+		return type_contains_bool(pg, ty.elem)
 
 	case .Struct:
 		for f in ty.fields {
-			if type_contains_bool(c, f.type) {
+			if type_contains_bool(pg, f.type) {
 				return true
 			}
 		}
@@ -174,8 +174,8 @@ type_contains_bool :: proc(c: ^Compiler, t: Type_Index) -> bool {
 	return false
 }
 
-type_component_count :: proc(c: ^Compiler, t: Type_Index) -> int {
-	ty := c.types[t]
+type_component_count :: proc(pg: ^Program, t: Type_Index) -> int {
+	ty := pg.types[t]
 
 	#partial switch ty.kind {
 	case .Scalar, .Vector:
@@ -188,14 +188,14 @@ type_component_count :: proc(c: ^Compiler, t: Type_Index) -> int {
 	return 0
 }
 
-type_array_stride :: proc(c: ^Compiler, array: Type_Index) -> int {
-	elem_size, elem_align := type_std140_layout(c, c.types[array].elem)
+type_array_stride :: proc(pg: ^Program, array: Type_Index) -> int {
+	elem_size, elem_align := type_std140_layout(pg, pg.types[array].elem)
 	elem_align = max(elem_align, 16)
 	return (elem_size + elem_align - 1) / elem_align * elem_align
 }
 
-type_std140_layout :: proc(c: ^Compiler, t: Type_Index) -> (size: int, align: int) {
-	ty := c.types[t]
+type_std140_layout :: proc(pg: ^Program, t: Type_Index) -> (size: int, align: int) {
+	ty := pg.types[t]
 
 	switch ty.kind {
 	case .Scalar:
@@ -212,14 +212,14 @@ type_std140_layout :: proc(c: ^Compiler, t: Type_Index) -> (size: int, align: in
 		return 16 * int(ty.size), 16
 
 	case .Array:
-		return type_array_stride(c, t) * int(ty.len), 16
+		return type_array_stride(pg, t) * int(ty.len), 16
 
 	case .Struct:
 		offset := 0
 		struct_align := 16
 
 		for f in ty.fields {
-			field_size, field_align := type_std140_layout(c, f.type)
+			field_size, field_align := type_std140_layout(pg, f.type)
 			offset = (offset + field_align - 1) / field_align * field_align
 			offset += field_size
 			struct_align = max(struct_align, field_align)
@@ -233,8 +233,8 @@ type_std140_layout :: proc(c: ^Compiler, t: Type_Index) -> (size: int, align: in
 	return 0, 1
 }
 
-type_name :: proc(c: ^Compiler, t: Type_Index) -> string {
-	ty := c.types[t]
+type_name :: proc(pg: ^Program, t: Type_Index) -> string {
+	ty := pg.types[t]
 
 	if ty.kind == .Array {
 		return "array"

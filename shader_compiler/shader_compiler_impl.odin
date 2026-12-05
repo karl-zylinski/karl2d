@@ -14,9 +14,6 @@ Stage :: enum u8 {
 Source_File :: struct {
 	name: string,
 	source: []u8,
-	included: bool,
-	root_filename: string,
-	stage: Shader_Stage,
 }
 
 Expr_Index :: distinct i32
@@ -182,16 +179,10 @@ Decl :: struct {
 	index: i32,
 }
 
-Compiler :: struct {
+Program :: struct {
 	allocator: runtime.Allocator,
 	error_allocator: runtime.Allocator,
-	targets: bit_set[Target],
-	options: Compile_Options,
-	load_include: Load_Include_Proc,
-	files: [dynamic]Source_File,
-	tokens: [dynamic]Token,
-	macros: [dynamic]Macro,
-	tok: int,
+	files: []Source_File,
 	types: [dynamic]Type,
 	exprs: [dynamic]Expr,
 	expr_args: [dynamic]Expr_Index,
@@ -199,52 +190,40 @@ Compiler :: struct {
 	vars: [dynamic]Var,
 	funcs: [dynamic]Func,
 	decls: [dynamic]Decl,
-	scope: [dynamic]Var_Index,
-	scope_marks: [dynamic]int,
-	visible_local_structs: int,
-	stage: Stage,
-	cur_func: Func_Index,
-	loop_depth: int,
-	switch_depth: int,
-	nesting: int,
 	uses_frag_coord_flip: bool,
 	frag_coord_flip_offset: int,
 	main_funcs: [Stage]Func_Index,
 	uniforms: [dynamic]Var_Index,
 	textures: [dynamic]Var_Index,
 	inputs: [dynamic]Var_Index,
-	varyings: [dynamic]Varying,
+	stage_links: [dynamic]Stage_Link,
 	frag_output: Var_Index,
 	constants_size: int,
 	failed: bool,
 	error: Compile_Error,
 }
 
-Varying :: struct {
+Stage_Link :: struct {
 	vertex_var: Var_Index,
 	fragment_var: Var_Index,
 }
 
-compile_error :: proc(c: ^Compiler, file: u16, line: i32, format: string, args: ..any) {
-	if c.failed {
+compile_error :: proc(pg: ^Program,file: u16, line: i32, format: string, args: ..any) {
+	if pg.failed {
 		return
 	}
 
-	c.failed = true
+	pg.failed = true
 	name := ""
 
-	if int(file) < len(c.files) {
-		name = c.files[file].name
+	if int(file) < len(pg.files) {
+		name = pg.files[file].name
 	}
 
-	c.error = {
-		message = fmt.aprintf(format, ..args, allocator = c.error_allocator),
-		file = fmt.aprint(name, allocator = c.error_allocator),
+	pg.error = {
+		message = fmt.aprintf(format, ..args, allocator = pg.error_allocator),
+		file = fmt.aprint(name, allocator = pg.error_allocator),
 		line = int(line),
-	}
-
-	if len(c.tokens) > 0 {
-		c.tok = len(c.tokens) - 1
 	}
 }
 
@@ -264,122 +243,115 @@ _compile :: proc(
 		return nil, { message = "No targets to compile for" }, false
 	}
 
-	c := new(Compiler, temp_allocator)
-	c.allocator = temp_allocator
-	c.error_allocator = error_allocator
-	c.targets = targets
-	c.options = options
-	c.load_include = load_include
+	files := make([dynamic]Source_File, 0, 8, temp_allocator)
 
-	source_len := len(vertex_source) + len(fragment_source)
-	c.files = make([dynamic]Source_File, 0, 8, c.allocator)
-	c.macros = make([dynamic]Macro, 0, 16, c.allocator)
-	c.tokens = make([dynamic]Token, 0, source_len / 2 + 16, c.allocator)
-	append(
-		&c.files,
-		Source_File {
-			name = vertex_filename,
-			source = vertex_source,
-			included = true,
-			root_filename = vertex_filename,
-			stage = .Vertex,
-		},
+	vertex_tokens, vertex_lex_error, vertex_lex_ok := lex(
+		&files,
+		vertex_source,
+		vertex_filename,
+		.Vertex,
+		load_include,
+		temp_allocator,
+		error_allocator,
 	)
-	append(
-		&c.files,
-		Source_File {
-			name = fragment_filename,
-			source = fragment_source,
-			root_filename = fragment_filename,
-			stage = .Fragment,
-		},
+
+	if !vertex_lex_ok {
+		return nil, vertex_lex_error, false
+	}
+
+	fragment_tokens, fragment_lex_error, fragment_lex_ok := lex(
+		&files,
+		fragment_source,
+		fragment_filename,
+		.Fragment,
+		load_include,
+		temp_allocator,
+		error_allocator,
 	)
-	append(&c.tokens, Token { kind = .Stage_Vertex, file = 0, line = 1 })
-	lex_file(c, 0)
-	clear(&c.macros)
 
-	for &f in c.files {
-		f.included = false
+	if !fragment_lex_ok {
+		return nil, fragment_lex_error, false
 	}
 
-	c.files[1].included = true
-	append(&c.tokens, Token { kind = .Stage_Fragment, file = 1, line = 1 })
+	token_count := len(vertex_tokens) + len(fragment_tokens)
 
-	if !c.failed {
-		lex_file(c, 1)
+	pg := Program {
+		allocator = temp_allocator,
+		error_allocator = error_allocator,
+		files = files[:],
+		types = make([dynamic]Type, 0, 64, temp_allocator),
+		exprs = make([dynamic]Expr, 1, token_count * 3 / 4 + 64, temp_allocator),
+		expr_args = make([dynamic]Expr_Index, 0, token_count / 2 + 32, temp_allocator),
+		stmts = make([dynamic]Stmt, 1, token_count / 5 + 32, temp_allocator),
+		vars = make([dynamic]Var, 1, token_count / 8 + 32, temp_allocator),
+		funcs = make([dynamic]Func, 1, token_count / 24 + 16, temp_allocator),
+		decls = make([dynamic]Decl, 0, token_count / 16 + 16, temp_allocator),
+		uniforms = make([dynamic]Var_Index, 0, token_count / 48 + 16, temp_allocator),
+		textures = make([dynamic]Var_Index, 0, MAX_TEXTURES, temp_allocator),
+		inputs = make([dynamic]Var_Index, 0, 8, temp_allocator),
+		stage_links = make([dynamic]Stage_Link, 0, 16, temp_allocator),
 	}
 
-	last_line := i32(1)
-
-	for ch in fragment_source {
-		if ch == '\n' {
-			last_line += 1
-		}
+	for t in BUILTIN_TYPES {
+		append(&pg.types, t)
 	}
 
-	append(&c.tokens, Token { kind = .EOF, file = 1, line = last_line })
-	token_count := len(c.tokens)
-	c.types = make([dynamic]Type, 0, 64, c.allocator)
-	c.exprs = make([dynamic]Expr, 1, token_count * 3 / 4 + 64, c.allocator)
-	c.expr_args = make([dynamic]Expr_Index, 0, token_count / 2 + 32, c.allocator)
-	c.stmts = make([dynamic]Stmt, 1, token_count / 5 + 32, c.allocator)
-	c.vars = make([dynamic]Var, 1, token_count / 8 + 32, c.allocator)
-	c.funcs = make([dynamic]Func, 1, token_count / 24 + 16, c.allocator)
-	c.decls = make([dynamic]Decl, 0, token_count / 16 + 16, c.allocator)
-	c.scope = make([dynamic]Var_Index, 0, 128, c.allocator)
-	c.scope_marks = make([dynamic]int, 0, 32, c.allocator)
-	c.uniforms = make([dynamic]Var_Index, 0, token_count / 48 + 16, c.allocator)
-	c.textures = make([dynamic]Var_Index, 0, MAX_TEXTURES, c.allocator)
-	c.inputs = make([dynamic]Var_Index, 0, 8, c.allocator)
-	c.varyings = make([dynamic]Varying, 0, 16, c.allocator)
-	init_types(c)
+	vertex_parse_error, vertex_parse_ok := parse_stage(&pg, vertex_tokens, .Vertex)
 
-	if !c.failed {
-		parse_program(c)
+	if !vertex_parse_ok {
+		return nil, vertex_parse_error, false
 	}
 
-	if !c.failed && !c.options.no_optimization {
-		optimize_program(c)
+	fragment_parse_error, fragment_parse_ok := parse_stage(&pg, fragment_tokens, .Fragment)
+
+	if !fragment_parse_ok {
+		return nil, fragment_parse_error, false
 	}
 
-	if !c.failed {
-		finish_program(c)
+	if !options.no_optimization {
+		optimize_program(&pg)
 	}
 
-	if c.failed {
-		return nil, c.error, false
+	if pg.failed {
+		return nil, pg.error, false
+	}
+
+	finish_program(&pg)
+
+	if pg.failed {
+		return nil, pg.error, false
 	}
 
 	code: [Target]Target_Code
 
-	if .GLSL_330 in c.targets {
-		code[.GLSL_330].vertex = emit_glsl(c, .Vertex, false)
-		code[.GLSL_330].fragment = emit_glsl(c, .Fragment, false)
+	for target in targets {
+		switch target {
+		case .GLSL_330:
+			code[target].vertex = emit_glsl(&pg, .Vertex, false)
+			code[target].fragment = emit_glsl(&pg, .Fragment, false)
+
+		case .GLSL_ES_300:
+			code[target].vertex = emit_glsl(&pg, .Vertex, true)
+			code[target].fragment = emit_glsl(&pg, .Fragment, true)
+
+		case .DXBC:
+			code[target].vertex = emit_dxbc(&pg, .Vertex, options)
+			code[target].fragment = emit_dxbc(&pg, .Fragment, options)
+
+		case .SPIRV:
+			code[target].vertex = emit_spirv(&pg, .Vertex)
+			code[target].fragment = emit_spirv(&pg, .Fragment)
+		}
 	}
 
-	if .GLSL_ES_300 in c.targets {
-		code[.GLSL_ES_300].vertex = emit_glsl(c, .Vertex, true)
-		code[.GLSL_ES_300].fragment = emit_glsl(c, .Fragment, true)
+	if pg.failed {
+		return nil, pg.error, false
 	}
 
-	if .DXBC in c.targets {
-		code[.DXBC].vertex = emit_dxbc(c, .Vertex)
-		code[.DXBC].fragment = emit_dxbc(c, .Fragment)
-	}
+	bytes := serialize_compiled_shader(&pg, code, targets, allocator)
 
-	if .SPIRV in c.targets {
-		code[.SPIRV].vertex = emit_spirv(c, .Vertex)
-		code[.SPIRV].fragment = emit_spirv(c, .Fragment)
-	}
-
-	if c.failed {
-		return nil, c.error, false
-	}
-
-	bytes := serialize_compiled_shader(c, code, allocator)
-
-	if c.failed {
-		return nil, c.error, false
+	if pg.failed {
+		return nil, pg.error, false
 	}
 
 	return Compiled_Shader(bytes), {}, true

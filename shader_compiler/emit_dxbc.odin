@@ -128,7 +128,7 @@ Dx_Marker :: struct {
 }
 
 Dx :: struct {
-	c: ^Compiler,
+	pg: ^Program,
 	stage: Stage,
 	code: [dynamic]u32,
 	top: u32,
@@ -161,7 +161,7 @@ Dx :: struct {
 }
 
 dx_local :: proc(g: ^Dx, vi: Var_Index, value: Dx_Value) {
-	v := g.c.vars[vi]
+	v := g.pg.vars[vi]
 
 	if v.name == "" {
 		return
@@ -197,18 +197,18 @@ dx_mark :: proc(g: ^Dx, file: u16, line: i32) {
 }
 
 dx_regs :: proc(g: ^Dx, t: Type_Index) -> u32 {
-	ty := g.c.types[t]
+	ty := g.pg.types[t]
 
 	if ty.kind == .Scalar || ty.kind == .Vector {
 		return 1
 	}
 
-	size, _ := type_std140_layout(g.c, t)
+	size, _ := type_std140_layout(g.pg, t)
 	return u32(max(1, (size + 15) / 16))
 }
 
 dx_shape :: proc(g: ^Dx, v: ^Dx_Value, t: Type_Index, first_comp: int) {
-	ty := g.c.types[t]
+	ty := g.pg.types[t]
 	v.type = t
 	v.count = 4
 	v.swizzle = { 0, 1, 2, 3 }
@@ -238,7 +238,7 @@ dx_indexable :: proc(g: ^Dx, t: Type_Index) -> Dx_Value {
 }
 
 dx_alloc_var :: proc(g: ^Dx, vi: Var_Index) -> Dx_Value {
-	v := g.c.vars[vi]
+	v := g.pg.vars[vi]
 
 	if v.dynamic_index {
 		return dx_indexable(g, v.type)
@@ -261,7 +261,7 @@ dx_sub :: proc(g: ^Dx, v: Dx_Value, byte_offset: int, t: Type_Index) -> Dx_Value
 
 	dx_shape(g, &r, t, (byte_offset % 16) / 4)
 
-	if r.bool_as_uint && g.c.types[t].kind != .Scalar && g.c.types[t].kind != .Vector {
+	if r.bool_as_uint && g.pg.types[t].kind != .Scalar && g.pg.types[t].kind != .Vector {
 		r.bool_as_uint = false
 	}
 
@@ -286,7 +286,7 @@ dx_reg_at :: proc(v: Dx_Value, k: u32, count: int, t: Type_Index) -> Dx_Value {
 dx_swizzle :: proc(g: ^Dx, v: Dx_Value, comps: []u8) -> Dx_Value {
 	r := v
 	r.count = u8(len(comps))
-	r.type = type_vec(g.c.types[v.type].scalar, len(comps))
+	r.type = type_vec(g.pg.types[v.type].scalar, len(comps))
 
 	for cidx, i in comps {
 		r.swizzle[i] = v.swizzle[cidx]
@@ -316,7 +316,7 @@ dx_neg :: proc(g: ^Dx, v: Dx_Value) -> Dx_Value {
 	r := v
 
 	if v.space == .Imm {
-		is_float := g.c.types[v.type].scalar == .Float
+		is_float := g.pg.types[v.type].scalar == .Float
 
 		for &word in r.imm {
 			if is_float {
@@ -501,7 +501,7 @@ dx_ins :: proc(g: ^Dx, opcode: u32, d: Dx_Value, srcs: ..Dx_Value) {
 }
 
 dx_is_whole_temp :: proc(g: ^Dx, v: Dx_Value) -> bool {
-	ty := g.c.types[v.type]
+	ty := g.pg.types[v.type]
 
 	if v.space != .Temp || v.neg || v.abs || v.dyn_component || v.bool_as_uint {
 		return false
@@ -573,7 +573,7 @@ dx_reciprocal :: proc(v: Dx_Value) -> (r: Dx_Value, ok: bool) {
 }
 
 dx_new_folded :: proc(g: ^Dx, opcode: u32, t: Type_Index, a: Dx_Value, b: Dx_Value) -> Dx_Value {
-	n := int(g.c.types[t].size)
+	n := int(g.pg.types[t].size)
 	identity := opcode == DX_ADD ? f32(0) : f32(1)
 
 	if a.space == .Imm && b.space == .Imm {
@@ -614,7 +614,7 @@ dx_test :: proc(g: ^Dx, opcode: u32, cond: Dx_Value) {
 }
 
 dx_copy :: proc(g: ^Dx, dst: Dx_Value, src: Dx_Value) {
-	ty := g.c.types[dst.type]
+	ty := g.pg.types[dst.type]
 
 	if ty.kind == .Scalar || ty.kind == .Vector {
 		if src.bool_as_uint {
@@ -649,11 +649,11 @@ dx_component_mask :: proc(g: ^Dx, loc: Dx_Value) -> Dx_Value {
 }
 
 dx_load :: proc(g: ^Dx, loc: Dx_Value) -> Dx_Value {
-	c := g.c
+	pg := g.pg
 
 	if loc.dyn_component {
 		n := int(loc.count)
-		scalar := c.types[loc.type].scalar
+		scalar := pg.types[loc.type].scalar
 		vec := loc
 		vec.dyn_component = false
 		source := dx_load(g, vec)
@@ -686,13 +686,13 @@ dx_store :: proc(g: ^Dx, loc: Dx_Value, value: Dx_Value) {
 }
 
 dx_var_value :: proc(g: ^Dx, vi: Var_Index) -> Dx_Value {
-	c := g.c
-	v := c.vars[vi]
+	pg := g.pg
+	v := pg.vars[vi]
 
 	if v.kind == .Uniform && v.type != T_SAMPLER_2D {
 		r := Dx_Value { space = .Constants, elem = u32(v.offset / 16) }
 		dx_shape(g, &r, v.type, int(v.offset % 16) / 4)
-		r.bool_as_uint = c.types[v.type].scalar == .Bool
+		r.bool_as_uint = pg.types[v.type].scalar == .Bool
 		return r
 	}
 
@@ -709,25 +709,25 @@ dx_var_value :: proc(g: ^Dx, vi: Var_Index) -> Dx_Value {
 	return g.var_values[vi]
 }
 
-dx_always_returns :: proc(c: ^Compiler, first: Stmt_Index) -> bool {
+dx_always_returns :: proc(pg: ^Program, first: Stmt_Index) -> bool {
 	s := first
 
 	for s != 0 {
-		st := c.stmts[s]
+		st := pg.stmts[s]
 
 		#partial switch st.kind {
 		case .Return:
 			return true
 
 		case .Block:
-			if dx_always_returns(c, st.first) {
+			if dx_always_returns(pg, st.first) {
 				return true
 			}
 
 		case .If:
 			if st.else_body != 0 &&
-			   dx_always_returns(c, st.body) &&
-			   dx_always_returns(c, st.else_body) {
+			   dx_always_returns(pg, st.body) &&
+			   dx_always_returns(pg, st.else_body) {
 				return true
 			}
 		}
@@ -738,7 +738,7 @@ dx_always_returns :: proc(c: ^Compiler, first: Stmt_Index) -> bool {
 	return false
 }
 
-dx_is_guard :: proc(c: ^Compiler, st: Stmt) -> bool {
+dx_is_guard :: proc(pg: ^Program, st: Stmt) -> bool {
 	if st.kind != .If || st.else_body != 0 || st.next == 0 {
 		return false
 	}
@@ -746,18 +746,18 @@ dx_is_guard :: proc(c: ^Compiler, st: Stmt) -> bool {
 	s := st.next
 
 	for s != 0 {
-		if c.stmts[s].kind == .Case || c.stmts[s].kind == .Default {
+		if pg.stmts[s].kind == .Case || pg.stmts[s].kind == .Default {
 			return false
 		}
 
-		s = c.stmts[s].next
+		s = pg.stmts[s].next
 	}
 
-	return dx_always_returns(c, st.body)
+	return dx_always_returns(pg, st.body)
 }
 
 dx_returns :: proc(
-	c: ^Compiler,
+	pg: ^Program,
 	first: Stmt_Index,
 	tail: bool,
 	in_loop: bool,
@@ -767,7 +767,7 @@ dx_returns :: proc(
 	s := first
 
 	for s != 0 {
-		st := c.stmts[s]
+		st := pg.stmts[s]
 		is_tail := tail && st.next == 0
 
 		#partial switch st.kind {
@@ -782,17 +782,17 @@ dx_returns :: proc(
 			}
 
 		case .Block:
-			dx_returns(c, st.first, is_tail, in_loop, wrap, flag)
+			dx_returns(pg, st.first, is_tail, in_loop, wrap, flag)
 
 		case .If:
-			dx_returns(c, st.body, is_tail || (tail && dx_is_guard(c, st)), in_loop, wrap, flag)
-			dx_returns(c, st.else_body, is_tail, in_loop, wrap, flag)
+			dx_returns(pg, st.body, is_tail || (tail && dx_is_guard(pg, st)), in_loop, wrap, flag)
+			dx_returns(pg, st.else_body, is_tail, in_loop, wrap, flag)
 
 		case .For, .While, .Do_While:
-			dx_returns(c, st.body, false, true, wrap, flag)
+			dx_returns(pg, st.body, false, true, wrap, flag)
 
 		case .Switch:
-			dx_returns(c, st.first, false, true, wrap, flag)
+			dx_returns(pg, st.first, false, true, wrap, flag)
 		}
 
 		s = st.next
@@ -800,7 +800,7 @@ dx_returns :: proc(
 }
 
 dx_epilogue :: proc(g: ^Dx) {
-	c := g.c
+	pg := g.pg
 
 	if g.stage == .Vertex {
 		out := Dx_Value {
@@ -812,12 +812,12 @@ dx_epilogue :: proc(g: ^Dx) {
 		}
 		dx_output(g, 0, out, g.position)
 
-		for vary, vary_idx in c.varyings {
-			value := g.var_values[vary.vertex_var]
-			dx_output(g, u32(vary_idx + 1), value, value)
+		for link, link_idx in pg.stage_links {
+			value := g.var_values[link.vertex_var]
+			dx_output(g, u32(link_idx + 1), value, value)
 		}
 	} else {
-		value := g.var_values[c.frag_output]
+		value := g.var_values[pg.frag_output]
 		dx_output(g, 0, value, value)
 
 		if g.uses_frag_depth {
@@ -850,12 +850,12 @@ dx_loop_step :: proc(g: ^Dx, loop: Stmt) {
 }
 
 dx_stmts :: proc(g: ^Dx, first: Stmt_Index) {
-	c := g.c
+	pg := g.pg
 	s := first
 	first_local := len(g.locals)
 
-	stmts: for s != 0 && !c.failed {
-		st := c.stmts[s]
+	stmts: for s != 0 && !pg.failed {
+		st := pg.stmts[s]
 		mark := g.top
 
 		if st.kind != .Block {
@@ -876,17 +876,17 @@ dx_stmts :: proc(g: ^Dx, first: Stmt_Index) {
 			dx_local(g, st.var, value)
 
 			if st.expr != 0 {
-				if c.exprs[st.expr].kind == .Call && value.space == .Temp {
+				if pg.exprs[st.expr].kind == .Call && value.space == .Temp {
 					g.has_call_result = true
 					g.call_result = value
 				}
 
 				init := dx_expr(g, st.expr)
 				g.has_call_result = false
-				v := c.vars[st.var]
+				v := pg.vars[st.var]
 
 				if init.space == .Imm &&
-				   init.count == c.types[v.type].size &&
+				   init.count == pg.types[v.type].size &&
 				   !v.written &&
 				   !v.dynamic_index {
 					g.var_values[st.var] = init
@@ -900,8 +900,8 @@ dx_stmts :: proc(g: ^Dx, first: Stmt_Index) {
 			g.top = decl_mark
 
 		case .Expr:
-			if c.exprs[st.expr].kind == .Assign {
-				dx_assign(g, c.exprs[st.expr], true, mark)
+			if pg.exprs[st.expr].kind == .Assign {
+				dx_assign(g, pg.exprs[st.expr], true, mark)
 			} else {
 				dx_expr(g, st.expr)
 			}
@@ -915,7 +915,7 @@ dx_stmts :: proc(g: ^Dx, first: Stmt_Index) {
 			dx_stmts(g, st.body)
 			g.top = mark
 
-			if dx_is_guard(c, st) {
+			if dx_is_guard(pg, st) {
 				dx_bare(g, DX_ELSE)
 				dx_stmts(g, st.next)
 				g.top = mark
@@ -995,7 +995,7 @@ dx_stmts :: proc(g: ^Dx, first: Stmt_Index) {
 			dx_bare(g, DX_BREAK)
 
 		case .Continue:
-			loop := c.stmts[g.loops[len(g.loops) - 1]]
+			loop := pg.stmts[g.loops[len(g.loops) - 1]]
 
 			dx_loop_step(g, loop)
 
@@ -1030,9 +1030,9 @@ dx_stmts :: proc(g: ^Dx, first: Stmt_Index) {
 }
 
 dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
-	c := g.c
-	f := c.funcs[ex.func]
-	args := c.expr_args[ex.args_start:ex.args_start + ex.args_count]
+	pg := g.pg
+	f := pg.funcs[ex.func]
+	args := pg.expr_args[ex.args_start:ex.args_start + ex.args_count]
 	result: Dx_Value
 
 	if g.has_call_result {
@@ -1043,11 +1043,11 @@ dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	}
 
 	mark := g.top
-	storage := make([]Dx_Value, len(args), c.allocator)
-	targets := make([]Dx_Value, len(args), c.allocator)
+	storage := make([]Dx_Value, len(args), pg.allocator)
+	targets := make([]Dx_Value, len(args), pg.allocator)
 
 	for arg, arg_idx in args {
-		param := c.vars[f.params[arg_idx]]
+		param := pg.vars[f.params[arg_idx]]
 
 		if param.type == T_SAMPLER_2D {
 			storage[arg_idx] = dx_place(g, arg)
@@ -1057,16 +1057,16 @@ dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 		if param.param_qualifier == .In {
 			arg_mark := g.top
 			value := dx_expr(g, arg)
-			root := c.exprs[arg]
+			root := pg.exprs[arg]
 
 			for root.kind == .Index || root.kind == .Field || root.kind == .Swizzle {
-				root = c.exprs[root.a]
+				root = pg.exprs[root.a]
 			}
 
 			aliased: bool
 
 			if root.kind == .Var {
-				rv := c.vars[root.var]
+				rv := pg.vars[root.var]
 				writable_builtin := rv.builtin == .Position || rv.builtin == .Frag_Depth
 				aliased = rv.kind == .Global ||
 					rv.kind == .Output ||
@@ -1109,7 +1109,7 @@ dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	}
 
 	frame := Dx_Frame { result = result }
-	dx_returns(c, c.stmts[f.body].first, true, false, &frame.wrap, &frame.has_flag)
+	dx_returns(pg, pg.stmts[f.body].first, true, false, &frame.wrap, &frame.has_flag)
 
 	if frame.has_flag {
 		frame.flag = dx_temp(g, T_BOOL)
@@ -1123,7 +1123,7 @@ dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	call_file := g.mark_file
 	call_line := g.mark_line
 	append(&g.frames, frame)
-	dx_stmts(g, c.stmts[f.body].first)
+	dx_stmts(g, pg.stmts[f.body].first)
 	pop(&g.frames)
 	dx_close_locals(g, params_first_local, len(g.locals))
 	dx_mark(g, call_file, call_line)
@@ -1134,7 +1134,7 @@ dx_call :: proc(g: ^Dx, ex: Expr) -> Dx_Value {
 	}
 
 	for p, p_idx in f.params {
-		param := c.vars[p]
+		param := pg.vars[p]
 
 		if param.type == T_SAMPLER_2D || param.param_qualifier == .In {
 			continue
@@ -1211,7 +1211,7 @@ dx_signature :: proc(elements: []Dx_Signature_Element, allocator: runtime.Alloca
 }
 
 dx_component_type :: proc(g: ^Dx, t: Type_Index) -> u32 {
-	switch g.c.types[t].scalar {
+	switch g.pg.types[t].scalar {
 	case .Uint: return 1
 	case .Int: return 2
 	case .Float: return 3
@@ -1226,74 +1226,74 @@ dx_decl :: proc(out: ^[dynamic]u32, opcode: u32, operand: u32, register: u32, ex
 	append(out, ..extra)
 }
 
-emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
+emit_dxbc :: proc(pg: ^Program, stage: Stage, options: Compile_Options) -> []u8 {
 	g := &Dx {
-		c = c,
+		pg = pg,
 		stage = stage,
-		var_values = make([]Dx_Value, len(c.vars), c.allocator),
+		var_values = make([]Dx_Value, len(pg.vars), pg.allocator),
 	}
 
-	g.code = make([dynamic]u32, 0, 4096, c.allocator)
-	g.indexables = make([dynamic]u32, 0, 16, c.allocator)
-	g.frames = make([dynamic]Dx_Frame, 0, 16, c.allocator)
-	g.loops = make([dynamic]Stmt_Index, 0, 16, c.allocator)
-	g.markers = make([dynamic]Dx_Marker, 0, 256, c.allocator)
-	g.locals = make([dynamic]Dx_Local, 0, 64, c.allocator)
-	main_func := c.funcs[c.main_funcs[stage]]
+	g.code = make([dynamic]u32, 0, 4096, pg.allocator)
+	g.indexables = make([dynamic]u32, 0, 16, pg.allocator)
+	g.frames = make([dynamic]Dx_Frame, 0, 16, pg.allocator)
+	g.loops = make([dynamic]Stmt_Index, 0, 16, pg.allocator)
+	g.markers = make([dynamic]Dx_Marker, 0, 256, pg.allocator)
+	g.locals = make([dynamic]Dx_Local, 0, 64, pg.allocator)
+	main_func := pg.funcs[pg.main_funcs[stage]]
 	append(&g.markers, Dx_Marker { 0, main_func.file, main_func.line })
 	g.mark_file = main_func.file
 	g.mark_line = main_func.line
-	inputs := make([dynamic]Dx_Signature_Element, 0, 16, c.allocator)
-	outputs := make([dynamic]Dx_Signature_Element, 0, 16, c.allocator)
-	varying_base := u32(1)
-	vertex_id_register := u32(len(c.inputs))
-	instance_id_register := u32(len(c.inputs) + 1)
-	front_facing_register := u32(len(c.varyings) + 1)
+	inputs := make([dynamic]Dx_Signature_Element, 0, 16, pg.allocator)
+	outputs := make([dynamic]Dx_Signature_Element, 0, 16, pg.allocator)
+	link_base := u32(1)
+	vertex_id_register := u32(len(pg.inputs))
+	instance_id_register := u32(len(pg.inputs) + 1)
+	front_facing_register := u32(len(pg.stage_links) + 1)
 
-	for t, t_idx in c.textures {
+	for t, t_idx in pg.textures {
 		g.var_values[t] = { space = .Texture, reg = u32(t_idx), type = T_SAMPLER_2D }
 	}
 
 	if stage == .Vertex {
-		for i, i_idx in c.inputs {
+		for i, i_idx in pg.inputs {
 			v := Dx_Value { space = .Input, reg = u32(i_idx) }
-			dx_shape(g, &v, c.vars[i].type, 0)
+			dx_shape(g, &v, pg.vars[i].type, 0)
 			g.var_values[i] = v
 		}
 	}
 
-	for vary, vary_idx in c.varyings {
+	for link, link_idx in pg.stage_links {
 		if stage == .Vertex {
 			continue
 		}
 
-		if vary.fragment_var == 0 {
+		if link.fragment_var == 0 {
 			continue
 		}
 
-		v := Dx_Value { space = .Input, reg = varying_base + u32(vary_idx) }
-		dx_shape(g, &v, c.vars[vary.fragment_var].type, 0)
-		g.var_values[vary.fragment_var] = v
+		v := Dx_Value { space = .Input, reg = link_base + u32(link_idx) }
+		dx_shape(g, &v, pg.vars[link.fragment_var].type, 0)
+		g.var_values[link.fragment_var] = v
 	}
 
 	if stage == .Vertex {
 		g.position = dx_temp(g, T_VEC4)
 		dx_ins(g, DX_MOV, g.position, dx_imm4(0, 0, 0, transmute(u32)f32(1), T_VEC4))
 
-		for vary in c.varyings {
-			v := dx_temp(g, c.vars[vary.vertex_var].type)
+		for link in pg.stage_links {
+			v := dx_temp(g, pg.vars[link.vertex_var].type)
 			dx_ins(g, DX_MOV, v, dx_imm_u(0))
-			g.var_values[vary.vertex_var] = v
+			g.var_values[link.vertex_var] = v
 		}
 	} else {
 		v := dx_temp(g, T_VEC4)
 		dx_ins(g, DX_MOV, v, dx_imm_u(0))
-		g.var_values[c.frag_output] = v
+		g.var_values[pg.frag_output] = v
 		g.frag_depth = dx_temp(g, T_FLOAT)
 	}
 
-	for vi in 1..<len(c.vars) {
-		v := c.vars[vi]
+	for vi in 1..<len(pg.vars) {
+		v := pg.vars[vi]
 
 		if stage not_in v.used {
 			continue
@@ -1341,10 +1341,10 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		g.var_values[vi] = value
 	}
 
-	for vi in 1..<len(c.vars) {
-		v := c.vars[vi]
+	for vi in 1..<len(pg.vars) {
+		v := pg.vars[vi]
 
-		if stage not_in v.used && (stage != .Fragment || Var_Index(vi) != c.frag_output) {
+		if stage not_in v.used && (stage != .Fragment || Var_Index(vi) != pg.frag_output) {
 			continue
 		}
 
@@ -1353,12 +1353,12 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		}
 	}
 
-	for d in c.decls {
+	for d in pg.decls {
 		if d.kind != .Var {
 			continue
 		}
 
-		v := c.vars[d.index]
+		v := pg.vars[d.index]
 
 		if v.kind != .Global || v.init == 0 || stage not_in v.used {
 			continue
@@ -1370,21 +1370,21 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		g.top = mark
 	}
 
-	main := c.funcs[c.main_funcs[stage]]
+	main := pg.funcs[pg.main_funcs[stage]]
 	dx_mark(g, main.file, main.line)
 	append(&g.frames, Dx_Frame {})
-	dx_stmts(g, c.stmts[main.body].first)
+	dx_stmts(g, pg.stmts[main.body].first)
 	dx_epilogue(g)
 
-	if c.failed {
+	if pg.failed {
 		return nil
 	}
 
-	if !c.options.debug_info && !c.options.no_optimization {
+	if !options.debug_info && !options.no_optimization {
 		dx_optimize(g)
 	}
 
-	shader := make([dynamic]u32, 0, len(g.code) + 128, c.allocator)
+	shader := make([dynamic]u32, 0, len(g.code) + 128, pg.allocator)
 	append(&shader, stage == .Vertex ? 0x00010040 : 0x00000040, 0)
 
 	if g.constants_used {
@@ -1393,26 +1393,26 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 			89 | 4 << 24 | (g.constants_dynamic ? 0x800 : 0),
 			0x00208e46,
 			0,
-			u32(c.constants_size / 16),
+			u32(pg.constants_size / 16),
 		)
 	}
 
-	for t in 0..<len(c.textures) {
+	for t in 0..<len(pg.textures) {
 		if t in g.textures_used {
 			dx_decl(&shader, 90, 0x00106000, u32(t))
 		}
 	}
 
-	for t in 0..<len(c.textures) {
+	for t in 0..<len(pg.textures) {
 		if t in g.textures_used {
 			dx_decl(&shader, 88 | 0x1800, 0x00107000, u32(t), 0x5555)
 		}
 	}
 
 	if stage == .Vertex {
-		for i, i_idx in c.inputs {
-			v := c.vars[i]
-			mask := (u32(1) << c.types[v.type].size) - 1
+		for i, i_idx in pg.inputs {
+			v := pg.vars[i]
+			mask := (u32(1) << pg.types[v.type].size) - 1
 			semantic_name, semantic_index := dxbc_input_semantic(v.name)
 
 			append(&inputs, Dx_Signature_Element {
@@ -1469,20 +1469,20 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		)
 		dx_decl(&shader, 103, 0x001020f2, 0, 1)
 
-		for vary, vary_idx in c.varyings {
-			v := c.vars[vary.vertex_var]
-			mask := (u32(1) << c.types[v.type].size) - 1
+		for link, link_idx in pg.stage_links {
+			v := pg.vars[link.vertex_var]
+			mask := (u32(1) << pg.types[v.type].size) - 1
 
 			append(&outputs, Dx_Signature_Element {
 				name = "TEXCOORD",
-				index = u32(vary_idx),
+				index = u32(link_idx),
 				component_type = dx_component_type(g, v.type),
-				register = varying_base + u32(vary_idx),
+				register = link_base + u32(link_idx),
 				mask = mask,
 				rw_mask = ~mask & 0xf,
 			})
 
-			dx_decl(&shader, 101, 0x00102002 | mask << 4, varying_base + u32(vary_idx))
+			dx_decl(&shader, 101, 0x00102002 | mask << 4, link_base + u32(link_idx))
 		}
 	} else {
 		append(
@@ -1501,16 +1501,16 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 			dx_decl(&shader, 100 | 4 << 11, 0x001010f2, 0, 1)
 		}
 
-		for vary, vary_idx in c.varyings {
-			v := c.vars[vary.vertex_var]
-			mask := (u32(1) << c.types[v.type].size) - 1
-			used := vary.fragment_var != 0 && stage in c.vars[vary.fragment_var].used
+		for link, link_idx in pg.stage_links {
+			v := pg.vars[link.vertex_var]
+			mask := (u32(1) << pg.types[v.type].size) - 1
+			used := link.fragment_var != 0 && stage in pg.vars[link.fragment_var].used
 
 			append(&inputs, Dx_Signature_Element {
 				name = "TEXCOORD",
-				index = u32(vary_idx),
+				index = u32(link_idx),
 				component_type = dx_component_type(g, v.type),
-				register = varying_base + u32(vary_idx),
+				register = link_base + u32(link_idx),
 				mask = mask,
 				rw_mask = used ? mask : 0,
 			})
@@ -1530,7 +1530,7 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 				&shader,
 				98 | interpolation << 11,
 				0x00101002 | mask << 4,
-				varying_base + u32(vary_idx),
+				link_base + u32(link_idx),
 			)
 		}
 
@@ -1588,18 +1588,18 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 	shader[1] = u32(len(shader))
 
 	chunks := [5]Dxbc_Chunk {
-		{ "RDEF", emit_rdef(c, stage, g.constants_used, g.textures_used) },
-		{ "ISGN", dx_signature(inputs[:], c.allocator) },
-		{ "OSGN", dx_signature(outputs[:], c.allocator) },
+		{ "RDEF", emit_rdef(pg, stage, g.constants_used, g.textures_used) },
+		{ "ISGN", dx_signature(inputs[:], pg.allocator) },
+		{ "OSGN", dx_signature(outputs[:], pg.allocator) },
 		{ "SHDR", slice.to_bytes(shader[:]) },
 		{},
 	}
 
-	if !c.options.debug_info {
-		return dxbc_build_container(chunks[:4], c.allocator)
+	if !options.debug_info {
+		return dxbc_build_container(chunks[:4], pg.allocator)
 	}
 
-	lines := make([dynamic]Spdb_Line, 0, len(g.code) / 4, c.allocator)
+	lines := make([dynamic]Spdb_Line, 0, len(g.code) / 4, pg.allocator)
 	marker := 0
 	at := 0
 
@@ -1615,7 +1615,7 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		at += int(g.code[at] >> 24 & 0x7f)
 	}
 
-	locals := make([dynamic]Spdb_Local, 0, len(g.locals), c.allocator)
+	locals := make([dynamic]Spdb_Local, 0, len(g.locals), pg.allocator)
 
 	for l in g.locals {
 		end := l.end == -1 ? len(g.code) : l.end
@@ -1634,6 +1634,6 @@ emit_dxbc :: proc(c: ^Compiler, stage: Stage) -> []u8 {
 		})
 	}
 
-	chunks[4] = { "SPDB", emit_spdb(c, stage, shader[:], body_start, lines[:], locals[:]) }
-	return dxbc_build_container(chunks[:], c.allocator)
+	chunks[4] = { "SPDB", emit_spdb(pg, stage, shader[:], body_start, lines[:], locals[:]) }
+	return dxbc_build_container(chunks[:], pg.allocator)
 }
