@@ -198,7 +198,7 @@ d3d11_init :: proc(
 				SrcBlendAlpha = .SRC_ALPHA,
 				DestBlendAlpha = .INV_SRC_ALPHA,
 				BlendOpAlpha = .ADD,
-				RenderTargetWriteMask = u8(d3d11.COLOR_WRITE_ENABLE_ALL),
+				RenderTargetWriteMask = u8(transmute(u32)d3d11.COLOR_WRITE_ENABLE_ALL),
 			},
 		},
 	}
@@ -216,7 +216,7 @@ d3d11_init :: proc(
 				SrcBlendAlpha = .ONE,
 				DestBlendAlpha = .INV_SRC_ALPHA,
 				BlendOpAlpha = .ADD,
-				RenderTargetWriteMask = u8(d3d11.COLOR_WRITE_ENABLE_ALL),
+				RenderTargetWriteMask = u8(transmute(u32)d3d11.COLOR_WRITE_ENABLE_ALL),
 			},
 		},
 	}
@@ -238,7 +238,7 @@ d3d11_init :: proc(
 				SrcBlendAlpha = .SRC_ALPHA,
 				DestBlendAlpha = .ONE,
 				BlendOpAlpha = .ADD,
-				RenderTargetWriteMask = u8(d3d11.COLOR_WRITE_ENABLE_ALL),
+				RenderTargetWriteMask = u8(transmute(u32)d3d11.COLOR_WRITE_ENABLE_ALL),
 			},
 		},
 	}
