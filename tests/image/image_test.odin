@@ -395,15 +395,9 @@ make_save_source :: proc() -> k2.Image {
 	return img
 }
 
-expect_round_trip :: proc(t: ^testing.T, format: k2.Image_File_Format, keeps_alpha := true) {
+expect_round_trip :: proc(t: ^testing.T, format: k2.Image_File_Format) {
 	src := make_save_source()
 	defer k2.destroy_image(src)
-	expected := make([]k2.Color, len(src.pixels), context.temp_allocator)
-
-	for p, i in src.pixels {
-		expected[i] = keeps_alpha ? p : {p.r, p.g, p.b, 255}
-	}
-
 	data, data_ok := k2.save_image_to_bytes(src, format)
 	defer delete(data)
 
@@ -420,7 +414,7 @@ expect_round_trip :: proc(t: ^testing.T, format: k2.Image_File_Format, keeps_alp
 
 	testing.expect_value(t, loaded.width, src.width)
 	testing.expect_value(t, loaded.height, src.height)
-	expect_pixels(t, loaded, expected)
+	expect_pixels(t, loaded, src.pixels)
 }
 
 @(test)
@@ -440,7 +434,7 @@ save_tga_round_trip :: proc(t: ^testing.T) {
 
 @(test)
 save_bmp_round_trip :: proc(t: ^testing.T) {
-	expect_round_trip(t, .BMP, keeps_alpha = false)
+	expect_round_trip(t, .BMP)
 }
 
 @(test)
