@@ -18,10 +18,16 @@ import "core:time"
 import curl "vendor:curl"
 
 SDK_DIR :: #directory + "../sdk"
-JRE_DIR_NAME :: "jre"
+JDK_DIR_NAME :: "jdk"
 ANDROID_INDEX_URL :: "https://dl.google.com/android/repository/repository2-3.xml"
 ANDROID_DOWNLOAD_URL :: "https://dl.google.com/android/repository/"
 JAVA_VERSION :: "21"
+BUNDLETOOL_VERSION :: "1.18.3"
+BUNDLETOOL_FILE_NAME :: "bundletool.jar"
+BUNDLETOOL_URL ::
+	"https://github.com/google/bundletool/releases/download/" + BUNDLETOOL_VERSION +
+	"/bundletool-all-" + BUNDLETOOL_VERSION + ".jar"
+BUNDLETOOL_SHA256 :: "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 
 ANDROID_PACKAGES :: [?]string {
 	"platform-tools",
@@ -45,7 +51,7 @@ JAVA_ARCH :: "aarch64" when ODIN_ARCH == .arm64 else "x64"
 
 JAVA_INDEX_URL ::
 	"https://api.adoptium.net/v3/assets/latest/" + JAVA_VERSION + "/hotspot" +
-	"?image_type=jre&vendor=eclipse&os=" + JAVA_OS + "&architecture=" + JAVA_ARCH
+	"?image_type=jdk&vendor=eclipse&os=" + JAVA_OS + "&architecture=" + JAVA_ARCH
 
 Package :: struct {
 	dest_dir: string,
@@ -254,7 +260,7 @@ main :: proc() {
 	sdk_dir, _ := os.clean_path(SDK_DIR, context.allocator)
 
 	fmt.printfln(
-		"This downloads the Android SDK and NDK from Google, and a Java runtime (Eclipse " +
+		"This downloads the Android SDK, NDK, bundletool from Google, and a Java JDK (Eclipse " +
 		"Temurin), into %v\n" +
 		"By continuing you accept the Android SDK terms and licenses:\n" +
 		"    https://developer.android.com/studio/terms\n" +
@@ -409,7 +415,7 @@ main :: proc() {
 	fmt.ensuref(java_url != "", "The Adoptium index has no download link for Java")
 
 	append(&packages, Package {
-		dest_dir = JRE_DIR_NAME,
+		dest_dir = JDK_DIR_NAME,
 		url = java_url,
 		checksum = java_checksum,
 	})
@@ -468,6 +474,37 @@ main :: proc() {
 		os.remove(archive_path)
 	}
 
+	bundletool_path := path_join({sdk_dir, BUNDLETOOL_FILE_NAME})
+
+	if os.is_file(bundletool_path) {
+		fmt.printfln("%v is already there, skipping it", bundletool_path)
+	} else {
+		bundletool_tmp_path := fmt.tprintf("%v_downloading", bundletool_path)
+		os.remove(bundletool_tmp_path)
+		fmt.printfln("Downloading %v", BUNDLETOOL_URL)
+		_, sha256_hex, download_ok := download_file(BUNDLETOOL_URL, bundletool_tmp_path)
+
+		if !download_ok {
+			os.remove(bundletool_tmp_path)
+			os.exit(1)
+		}
+
+		if sha256_hex != BUNDLETOOL_SHA256 {
+			os.remove(bundletool_tmp_path)
+			fmt.eprintfln(
+				"%v has the wrong checksum. Expected %v, got %v.",
+				bundletool_tmp_path,
+				BUNDLETOOL_SHA256,
+				sha256_hex,
+			)
+
+			os.exit(1)
+		}
+
+		rename_err := os.rename(bundletool_tmp_path, bundletool_path)
+		fmt.ensuref(rename_err == nil, "Failed creating %v. Error: %v", bundletool_path, rename_err)
+	}
+
 	curl.global_cleanup()
 
 	keystore_path := path_join({sdk_dir, "debug.keystore"})
@@ -476,9 +513,9 @@ main :: proc() {
 		fmt.printfln("Creating debug keystore %v", keystore_path)
 
 		when ODIN_OS == .Darwin {
-			keytool_path := path_join({sdk_dir, JRE_DIR_NAME, "Contents", "Home", "bin", "keytool"})
+			keytool_path := path_join({sdk_dir, JDK_DIR_NAME, "Contents", "Home", "bin", "keytool"})
 		} else {
-			keytool_path := path_join({sdk_dir, JRE_DIR_NAME, "bin", "keytool"})
+			keytool_path := path_join({sdk_dir, JDK_DIR_NAME, "bin", "keytool"})
 		}
 
 		keytool_process, keytool_start_err := os.process_start({
