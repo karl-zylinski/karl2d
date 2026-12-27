@@ -1,4 +1,4 @@
-Karl2D has seized development and is longer maintained. Feel free to make a fork, take bits of it as basis for a new project. You do not need to attribute me.
+Karl2D has seized development and is longer maintained. Feel free to make a fork or take bits of Karl2D as basis for a new project. You do not need to attribute me.
 
 ---
 
