@@ -5,6 +5,7 @@ import "core:fmt"
 import os "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 
 ABI :: struct {
 	name: string,
@@ -26,17 +27,25 @@ ACTIVITY_NAME :: "org.odin_lang.OdinActivity"
 USAGE :: `Usage: 'odin run karl2d/build_android -- directory_name -extra -parameters' Any extra parameter that start with a dash will be passed on to Odin compiler.
 
 Special parameters (goes after the '--'):
-	-run         Install the APK on a connected Android device (USB debugging must be on).
-	-setup       Download Android SDKs and Java and put them in the 'build_android/sdk' folder. build_android will use these automatically.
-	-abis:<list> Comma separated list of CPU types to build for. Available: arm64-v8a (default), armeabi-v7a, x86_64, x86.
-	-assets:<path> A file, directory or pattern such as 'sprites/*.png', relative to 'directory_name'. It is put into the APK at the same relative path, so the game can load it using that path. Can be used multiple times.
+	-aab                                Build an Android App Bundle (.aab) instead of an .apk.
+	-run                                Install the app on a connected Android device (USB debugging must be on).
+	-device:<id>                        Device ID (from 'adb devices') to use with -run when multiple devices are connected.
+	-logcat                             Stream 'adb logcat' for the app after launching with -run (filters by app PID).
+	-logcat:<filters>                   Filter 'adb logcat' output using comma-separated filter specs (e.g. 'Odin:V,*:S' or '*:E') with -run. Implies -logcat. Can be used multiple times.
+	-logcat-grep:<regex>                Filter 'adb logcat' messages matching a regular expression (passed as '-e') with -run. Implies -logcat.
+	-logcat-all                         Include logs from all processes instead of filtering by the app PID. Implies -logcat.
+	-abis:<list>                        Comma separated list of CPU types to build for. Available: arm64-v8a (default), armeabi-v7a, x86_64, x86.
+	-assets:<path>                      A file, directory or pattern such as 'sprites/*.png', relative to 'directory_name'. It is put into the bundle at the same relative path, so the game can load it using that path. Can be used multiple times.
+	-android-keystore:<path>            Path to the keystore file used to sign the APK or AAB (defaults to debug.keystore).
+	-android-keystore-alias:<name>      Key alias in the keystore used for signing (can be omitted for APK if the keystore has only one key; required for AAB).
+	-android-keystore-password:<pass>   Password to unlock the keystore (prompts interactively if omitted).
 
 If 'directory_name/android/AndroidManifest.xml' exists, then it is used. A default manifest is used otherwise.
 
 Example: 'odin run karl2d/build_android -- my_game -o:speed -run'`
 
 SETUP_SDK_DIR :: #directory + "sdk"
-SETUP_HINT :: "Run 'odin run karl2d/build_android/setup' to download the SDK, NDK and Java."
+SETUP_HINT :: "Run 'odin run karl2d/build_android/setup' to download the SDK, NDK, Java and bundletool."
 
 path_join :: proc(parts: []string) -> string {
 	p, err := os.join_path(parts, allocator = context.allocator)
@@ -78,9 +87,18 @@ main :: proc() {
 	sdk_param: string
 	ndk_param: string
 	abis_param := DEFAULT_ABIS
+	device_param: string
+	build_aab: bool
 	run_on_device: bool
+	run_logcat: bool
+	logcat_all: bool
+	logcat_grep: string
+	logcat_filters: [dynamic]string
 	has_minimum_os_version: bool
 	has_keystore_param: bool
+	keystore_path: string
+	keystore_alias: string
+	keystore_password: string
 	build_params: [dynamic]string
 	bundle_params: [dynamic]string
 	asset_patterns: [dynamic]string
@@ -88,6 +106,8 @@ main :: proc() {
 	for a in os.args[1:] {
 		if a == "-help" || a == "--help" {
 			print_usage = true
+		} else if a == "-aab" {
+			build_aab = true
 		} else if strings.has_prefix(a, "-abis:") {
 			abis_param = a[len("-abis:"):]
 		} else if strings.has_prefix(a, "-android-sdk:") {
@@ -98,9 +118,42 @@ main :: proc() {
 			append(&asset_patterns, a[len("-assets:"):])
 		} else if a == "-run" {
 			run_on_device = true
+		} else if strings.has_prefix(a, "-device:") {
+			device_param = a[len("-device:"):]
+		} else if a == "-logcat" {
+			run_logcat = true
+		} else if strings.has_prefix(a, "-logcat:") {
+			run_logcat = true
+			filter_parts := strings.split(a[len("-logcat:"):], ",", context.allocator)
+
+			for part in filter_parts {
+				trimmed := strings.trim_space(part)
+
+				if trimmed != "" {
+					append(&logcat_filters, trimmed)
+				}
+			}
+		} else if strings.has_prefix(a, "-logcat-grep:") {
+			run_logcat = true
+			logcat_grep = a[len("-logcat-grep:"):]
+		} else if a == "-logcat-all" {
+			run_logcat = true
+			logcat_all = true
 		} else if strings.has_prefix(a, "-minimum-os-version:") {
 			has_minimum_os_version = true
 			append(&build_params, a)
+			append(&bundle_params, a)
+		} else if strings.has_prefix(a, "-android-keystore:") {
+			has_keystore_param = true
+			keystore_path = a[len("-android-keystore:"):]
+			append(&bundle_params, a)
+		} else if strings.has_prefix(a, "-android-keystore-alias:") {
+			has_keystore_param = true
+			keystore_alias = a[len("-android-keystore-alias:"):]
+			append(&bundle_params, a)
+		} else if strings.has_prefix(a, "-android-keystore-password:") {
+			has_keystore_param = true
+			keystore_password = a[len("-android-keystore-password:"):]
 			append(&bundle_params, a)
 		} else if strings.has_prefix(a, "-android-keystore") {
 			has_keystore_param = true
@@ -131,11 +184,13 @@ main :: proc() {
 		setup_keystore_path := path_join({SETUP_SDK_DIR, "debug.keystore"})
 
 		if os.exists(setup_keystore_path) {
+			keystore_path = setup_keystore_path
+			keystore_alias = "androiddebugkey"
+			keystore_password = "android"
 			append(&bundle_params, fmt.tprintf("-android-keystore:%v", setup_keystore_path))
 			append(&bundle_params, "-android-keystore-alias:androiddebugkey")
+			append(&bundle_params, "-android-keystore-password:android")
 		}
-
-		append(&bundle_params, "-android-keystore-password:android")
 	}
 
 	MANIFEST_TEMPLATE :: #load("android_templates/AndroidManifest.xml", string)
@@ -281,28 +336,89 @@ main :: proc() {
 	fmt.printfln("Android SDK: %v\nAndroid NDK: %v", sdk_path, ndk_path)
 
 	when ODIN_OS == .Darwin {
-		setup_java_home := path_join({SETUP_SDK_DIR, "jre", "Contents", "Home"})
+		setup_java_home := path_join({SETUP_SDK_DIR, "jdk", "Contents", "Home"})
 	} else {
-		setup_java_home := path_join({SETUP_SDK_DIR, "jre"})
+		setup_java_home := path_join({SETUP_SDK_DIR, "jdk"})
 	}
 
+	PATH_SEPARATOR :: ";" when ODIN_OS == .Windows else ":"
+	java_cmd := "java"
+	jarsigner_cmd := "jarsigner"
+	java_bin: string
+
 	if os.is_directory(setup_java_home) {
-		PATH_SEPARATOR :: ";" when ODIN_OS == .Windows else ":"
-		setup_java_bin := path_join({setup_java_home, "bin"})
-		path_env := os.get_env("PATH", context.allocator)
+		java_bin = path_join({setup_java_home, "bin"})
 		os.set_env("JAVA_HOME", setup_java_home)
-		os.set_env("PATH", fmt.tprintf("%v%v%v", setup_java_bin, PATH_SEPARATOR, path_env))
 		fmt.printfln("Java: %v", setup_java_home)
 	} else {
-		_, _, _, java_err := os.process_exec(
-			{ command = { "java", "-version" } },
+		java_home_env := os.get_env("JAVA_HOME", context.allocator)
+
+		if java_home_env != "" {
+			java_bin = path_join({java_home_env, "bin"})
+		}
+	}
+
+	if java_bin != "" {
+		path_env := os.get_env("PATH", context.allocator)
+		os.set_env("PATH", fmt.tprintf("%v%v%v", java_bin, PATH_SEPARATOR, path_env))
+		java_cmd = path_join({java_bin, "java"})
+		jarsigner_cmd = path_join({java_bin, "jarsigner"})
+	}
+
+	java_state, _, _, java_err := os.process_exec(
+		{ command = { java_cmd, "-version" } },
+		context.allocator,
+	)
+
+	if java_err != nil || java_state.exit_code != 0 {
+		fmt.eprintln("Could not find Java. It is needed for signing the bundle.\n" + SETUP_HINT)
+		os.exit(1)
+	}
+
+	if build_aab {
+		jarsigner_state, _, _, jarsigner_err := os.process_exec(
+			{ command = { jarsigner_cmd, "-help" } },
 			context.allocator,
 		)
 
-		if java_err != nil {
-			fmt.eprintln("Could not find Java. It is needed for signing the apk.\n" + SETUP_HINT)
+		if jarsigner_err != nil || jarsigner_state.exit_code != 0 {
+			fmt.eprintln("Could not find jarsigner. A JDK is needed for signing the aab.\n" + SETUP_HINT)
 			os.exit(1)
 		}
+	}
+
+	bundletool_path: string
+
+	if build_aab {
+		setup_bundletool_path := path_join({SETUP_SDK_DIR, "bundletool.jar"})
+		bundletool_candidates := [?]string {
+			setup_bundletool_path,
+			os.get_env("ODIN_ANDROID_BUNDLETOOL", context.allocator),
+		}
+
+		for candidate in bundletool_candidates {
+			if candidate != "" && os.is_file(candidate) {
+				bundletool_path = candidate
+				break
+			}
+		}
+
+		if bundletool_path == "" {
+			fmt.eprintfln(
+				"Could not find bundletool. Looked in:\n" +
+				"- %v\n" +
+				"- The environment variable ODIN_ANDROID_BUNDLETOOL (%v)\n" +
+				SETUP_HINT + "\n" +
+				"Or download bundletool-all-<version>.jar from https://github.com/google/bundletool/releases",
+				bundletool_candidates[0],
+				bundletool_candidates[1] == "" ? "not set" : bundletool_candidates[1],
+			)
+
+			os.exit(1)
+		}
+
+		os.set_env("ODIN_ANDROID_BUNDLETOOL", bundletool_path)
+		fmt.printfln("Bundletool: %v", bundletool_path)
 	}
 
 	bin_android_dir := path_join({dir, "bin", "android"})
@@ -477,7 +593,8 @@ main :: proc() {
 		}
 	}
 
-	apk_path := path_join({bin_android_dir, fmt.tprintf("%v.apk", dir_name)})
+	bundle_ext := build_aab ? "aab" : "apk"
+	output_path := path_join({bin_android_dir, fmt.tprintf("%v.%v", dir_name, bundle_ext)})
 	bundle_command: [dynamic]string
 
 	append(&bundle_command, ..[]string {
@@ -485,31 +602,204 @@ main :: proc() {
 		"bundle",
 		"android",
 		app_dir,
-		fmt.tprintf("-out:%v", apk_path),
+		fmt.tprintf("-out:%v", output_path),
 	})
 
 	append(&bundle_command, ..bundle_params[:])
 
 	if !run_command(bundle_command[:]) {
-		fmt.eprintln("Bundling the apk failed.")
+		fmt.eprintfln("Bundling the %v failed.", bundle_ext)
 		os.exit(1)
 	}
 
-	fmt.printfln("Success. The apk is at `%v`.", apk_path)
+	fmt.printfln("Success. The %v is at `%v`.", bundle_ext, output_path)
 
 	if run_on_device {
 		adb_path := path_join({sdk_path, "platform-tools", "adb"})
 
-		if !run_command({ adb_path, "install", "-r", apk_path }) {
-			fmt.eprintln("Installing the apk using adb failed.")
-			os.exit(1)
+		if build_aab {
+			apks_path := path_join({dir, "build", "android", fmt.tprintf("%v.apks", dir_name)})
+			build_apks_command: [dynamic]string
+
+			append(&build_apks_command, ..[]string {
+				java_cmd,
+				"-jar",
+				bundletool_path,
+				"build-apks",
+				fmt.tprintf("--bundle=%v", output_path),
+				fmt.tprintf("--output=%v", apks_path),
+				"--connected-device",
+				"--overwrite",
+				fmt.tprintf("--adb=%v", adb_path),
+			})
+
+			if device_param != "" {
+				append(&build_apks_command, fmt.tprintf("--device-id=%v", device_param))
+			}
+
+			if keystore_path != "" {
+				append(&build_apks_command, fmt.tprintf("--ks=%v", keystore_path))
+
+				if keystore_alias != "" {
+					append(&build_apks_command, fmt.tprintf("--ks-key-alias=%v", keystore_alias))
+				}
+
+				if keystore_password != "" {
+					append(&build_apks_command, fmt.tprintf("--ks-pass=pass:%v", keystore_password))
+					append(&build_apks_command, fmt.tprintf("--key-pass=pass:%v", keystore_password))
+				}
+			}
+
+			if !run_command(build_apks_command[:]) {
+				fmt.eprintln("Building device apks from the aab using bundletool failed.")
+				os.exit(1)
+			}
+
+			install_apks_command: [dynamic]string
+
+			append(&install_apks_command, ..[]string {
+				java_cmd,
+				"-jar",
+				bundletool_path,
+				"install-apks",
+				fmt.tprintf("--apks=%v", apks_path),
+				fmt.tprintf("--adb=%v", adb_path),
+			})
+
+			if device_param != "" {
+				append(&install_apks_command, fmt.tprintf("--device-id=%v", device_param))
+			}
+
+			if !run_command(install_apks_command[:]) {
+				fmt.eprintln("Installing the apks using bundletool failed.")
+				os.exit(1)
+			}
+		} else {
+			install_command: [dynamic]string
+			append(&install_command, adb_path)
+
+			if device_param != "" {
+				append(&install_command, "-s", device_param)
+			}
+
+			append(&install_command, "install", "-r", output_path)
+
+			if !run_command(install_command[:]) {
+				fmt.eprintln("Installing the apk using adb failed.")
+				os.exit(1)
+			}
+		}
+
+		if run_logcat {
+			clear_logcat_command: [dynamic]string
+			append(&clear_logcat_command, adb_path)
+
+			if device_param != "" {
+				append(&clear_logcat_command, "-s", device_param)
+			}
+
+			append(&clear_logcat_command, "logcat", "-c")
+
+			_, _, _, _ = os.process_exec(
+				{ command = clear_logcat_command[:] },
+				context.allocator,
+			)
 		}
 
 		activity := fmt.tprintf("%v/%v", package_name, ACTIVITY_NAME)
+		start_command: [dynamic]string
+		append(&start_command, adb_path)
 
-		if !run_command({ adb_path, "shell", "am", "start", "-n", activity }) {
+		if device_param != "" {
+			append(&start_command, "-s", device_param)
+		}
+
+		append(&start_command, "shell", "am", "start", "-n", activity)
+
+		if !run_command(start_command[:]) {
 			fmt.eprintln("Starting the app using adb failed.")
 			os.exit(1)
+		}
+
+		if run_logcat {
+			app_pid: string
+
+			if !logcat_all {
+				pidof_command: [dynamic]string
+				append(&pidof_command, adb_path)
+
+				if device_param != "" {
+					append(&pidof_command, "-s", device_param)
+				}
+
+				append(&pidof_command, "shell", "pidof", "-s", package_name)
+
+				for _ in 0..<30 {
+					pid_state, pid_stdout, _, pid_err := os.process_exec(
+						{ command = pidof_command[:] },
+						context.allocator,
+					)
+
+					if pid_err == nil && pid_state.exit_code == 0 {
+						candidate := strings.trim_space(string(pid_stdout))
+
+						if pid_val, pid_ok := strconv.parse_int(candidate); pid_ok && pid_val > 0 {
+							app_pid = candidate
+							break
+						}
+					}
+
+					time.sleep(100 * time.Millisecond)
+				}
+
+				if app_pid == "" {
+					fmt.eprintfln("Could not find PID for %v; streaming unfiltered logcat.", package_name)
+				}
+			}
+
+			logcat_command: [dynamic]string
+			append(&logcat_command, adb_path)
+
+			if device_param != "" {
+				append(&logcat_command, "-s", device_param)
+			}
+
+			append(&logcat_command, "logcat")
+
+			if app_pid != "" {
+				append(&logcat_command, fmt.tprintf("--pid=%v", app_pid))
+			}
+
+			if logcat_grep != "" {
+				append(&logcat_command, "-e", logcat_grep)
+			}
+
+			append(&logcat_command, ..logcat_filters[:])
+
+			if app_pid != "" {
+				fmt.printfln("Streaming logcat for %v (PID %v) (Ctrl+C to stop)...", package_name, app_pid)
+			} else {
+				fmt.println("Streaming logcat (Ctrl+C to stop)...")
+			}
+
+			logcat_process, logcat_start_err := os.process_start({
+				command = logcat_command[:],
+				stdin = os.stdin,
+				stdout = os.stdout,
+				stderr = os.stderr,
+			})
+
+			if logcat_start_err != nil {
+				fmt.eprintfln("Failed starting logcat. Error: %v", logcat_start_err)
+				os.exit(1)
+			}
+
+			_, logcat_wait_err := os.process_wait(logcat_process)
+
+			if logcat_wait_err != nil {
+				fmt.eprintfln("Failed waiting for logcat. Error: %v", logcat_wait_err)
+				os.exit(1)
+			}
 		}
 	}
 }
